@@ -1,0 +1,54 @@
+name: 发布到 GitHub Pages
+
+# 触发方式：
+#   1) GitHub 网页 / 手机端：Actions → 发布到 GitHub Pages → Run workflow（可填更新说明）
+#   2) 推送 v 开头的标签：git tag v1.0.2 && git push origin v1.0.2
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 更新说明（写入 latest.json，最多 500 字；留空用默认说明）
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write   # 推送 gh-pages 分支
+  pages: write      # 开启 / 读取 Pages 设置
+
+concurrency:
+  group: pages-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装依赖
+        run: npm ci
+      - name: 单元测试
+        run: npm test
+      - name: 构建网页版
+        run: npm run build
+      - name: 打包热更新 zip 与 latest.json
+        env:
+          NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ -z "$NOTES" ]; then NOTES="发布 v${VERSION}（GitHub Actions 自动打包）"; fi
+          npm run pack:update -- --notes "$NOTES"
+      - name: 发布到 gh-pages 并确认 Pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run publish:pages -- --repo "${{ github.repository }}"
