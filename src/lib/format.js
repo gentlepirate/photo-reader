@@ -48,13 +48,29 @@ export function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-/** 循环切换语速：0.75 → 1.0 → 1.25 → 1.5 → 2.0 → 0.75。 */
-export const PLAYBACK_SPEEDS = Object.freeze([0.75, 1.0, 1.25, 1.5, 2.0]);
+/** 语速范围：朗读播放支持 0.1×–5× 无级调速，也提供常用档位快速选择。 */
+export const MIN_PLAYBACK_SPEED = 0.1;
+export const MAX_PLAYBACK_SPEED = 5;
+export const PLAYBACK_SPEED_STEP = 0.01;
+
+/** 常用语速档位（比旧版 5 档更细，仍覆盖慢读、原速与快速浏览）。 */
+export const PLAYBACK_SPEEDS = Object.freeze([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]);
+
+/** 把任意输入校正到 0.1–5 之间，保留两位小数；非数字回退到 1.0。 */
+export function clampPlaybackSpeed(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 1.0;
+  const clamped = Math.min(MAX_PLAYBACK_SPEED, Math.max(MIN_PLAYBACK_SPEED, number));
+  return Math.round(clamped * 100) / 100;
+}
 
 export function nextPlaybackSpeed(current) {
   const nearly = (a, b) => Math.abs(a - b) < 0.011;
   const index = PLAYBACK_SPEEDS.findIndex((speed) => nearly(speed, current));
-  if (index === -1) return 1.0;
+  if (index === -1) {
+    // 当前是无级调速得到的非档位值：跳到比它大的最近一档，没有则回到第一档。
+    return PLAYBACK_SPEEDS.find((speed) => speed > current + 0.011) ?? PLAYBACK_SPEEDS[0];
+  }
   return PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.length];
 }
 

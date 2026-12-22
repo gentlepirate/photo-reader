@@ -1174,29 +1174,193 @@ body[data-screen="detail"] .view {
   font-weight: 700;
 }
 
-.progress {
-  height: 7px;
-  margin-top: 14px;
-  border-radius: 999px;
-  background: rgba(31, 92, 77, 0.13);
-  overflow: hidden;
+.speed-btn.is-open {
+  background: var(--accent);
+  color: var(--paper);
+  box-shadow: none;
 }
 
-.progress-fill {
-  width: 0%;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent) 0%, #3c8b74 100%);
-  transition: width 0.18s linear;
+/* 可拖动进度条：伪轨道用 --seek-pct 画出已播放比例 */
+.seek-input {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 26px;
+  margin: 10px 0 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  --seek-pct: 0%;
+}
+
+.seek-input:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.seek-input::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent) 0%, #3c8b74 var(--seek-pct), rgba(31, 92, 77, 0.14) var(--seek-pct));
+}
+
+.seek-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 2.5px solid var(--accent-strong);
+  box-shadow: 0 2px 6px rgba(22, 71, 59, 0.25);
+}
+
+.seek-input::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(31, 92, 77, 0.14);
+}
+
+.seek-input::-moz-range-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.seek-input::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 2.5px solid var(--accent-strong);
+  box-shadow: 0 2px 6px rgba(22, 71, 59, 0.25);
+}
+
+.seek-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 999px;
 }
 
 .time-row {
   display: flex;
   justify-content: space-between;
-  margin-top: 6px;
+  margin-top: 2px;
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+.player-controls {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.jump-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 38px;
+  border-radius: 12px;
+  background: rgba(255, 253, 247, 0.8);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--accent-strong);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: transform 0.15s ease;
+}
+
+.jump-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.jump-btn:disabled {
+  opacity: 0.45;
+}
+
+.speed-panel {
+  margin-top: 10px;
+  padding: 11px 12px 12px;
+  border-radius: 16px;
+  background: rgba(255, 253, 247, 0.76);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.speed-panel[hidden] {
+  display: none;
+}
+
+.speed-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.speed-panel-head output {
+  color: var(--accent-strong);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.speed-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.speed-slider-row .speed-range {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.speed-bound {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.speed-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.speed-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(255, 253, 247, 0.92);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.speed-chip.is-active {
+  background: var(--accent);
+  color: var(--paper);
+  box-shadow: none;
+}
+
+.settings-card .speed-chips {
+  margin: 0 0 4px;
 }
 
 .player-row {

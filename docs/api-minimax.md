@@ -74,7 +74,7 @@ Content-Type: application/json
   "model": "speech-2.8-turbo",
   "text": "<每片不超过 1200 字的朗读文本>",
   "stream": false,
-  "voice_setting": { "voice_id": "female-tianmei", "speed": 1.0, "vol": 1.0, "pitch": 0 },
+  "voice_setting": { "voice_id": "Chinese (Mandarin)_News_Anchor", "speed": 1.0, "vol": 1.0, "pitch": 0 },
   "audio_setting": { "sample_rate": 32000, "bitrate": 64000, "format": "mp3", "channel": 1 },
   "output_format": "hex"
 }
@@ -83,20 +83,22 @@ Content-Type: application/json
 - 成功响应：`data.audio` 为 MP3 文件的十六进制字符串（`hexToBytes` 解码为 `Uint8Array` 再包成 `Blob`）；`extra_info.audio_length`（毫秒）用作分段时长；`extra_info.usage_characters` 为计费字数。
 - 业务错误：`base_resp.status_code ≠ 0`（例如 `1004` 参数错误、`1002` 限流、余额不足）。
 - 长文本：`splitForTts` 切分为多片（默认 1200 字/片），逐片请求，任一片失败可整体重试（`retry-tts`）。
-- 语速：TTS 合成请求里 `speed` 固定 1.0，播放时由 `<audio>.playbackRate` 控制（设置里的默认语速 + 播放器循环档位），这样历史里的语音不用因语速变化重新合成。
+- 语速：TTS 合成请求里 `speed` 固定 1.0，播放时由 `<audio>.playbackRate` 控制（0.1×–5× 无级调速 + 9 个常用档位），这样历史里的语音不用因语速变化重新合成。
 
 ### 可用音色（均经真实接口逐个验证）
 
 | voice_id | 界面名称 | 说明 |
 | --- | --- | --- |
-| `female-tianmei` | 甜美女声（默认） | 清晰亲切，适合长文朗读 |
+| `Chinese (Mandarin)_News_Anchor` | 博物馆讲解员（默认） | 官方描述：专业、播音腔的中年女性新闻主播，标准普通话；端庄沉稳、字正腔圆 |
+| `female-chengshu` | 成熟女声 | 端庄知性，稳重大气 |
+| `Chinese (Mandarin)_Wise_Women` | 阅历女声 | 从容抒情，娓娓道来 |
 | `female-yujie` | 知性女声 | 沉稳自然 |
+| `female-tianmei` | 甜美女声 | 清晰亲切 |
 | `female-shaonv` | 清亮少女 | 年轻、轻快 |
 | `male-qn-jingying` | 青年男声 | 干净沉稳 |
 | `male-qn-badao` | 低沉男声 | 有磁性 |
-| `Chinese (Mandarin)_Warm_Girl` | 温暖女声 | 柔和、有陪伴感 |
+| `Chinese (Mandarin)_Warm_Girl` | 温暖少女 | 柔和、有陪伴感 |
 | `Chinese (Mandarin)_Gentleman` | 温润男声 | 温和舒缓 |
-| `Chinese (Mandarin)_News_Anchor` | 新闻主播 | 字正腔圆 |
 
 ### 模型选项
 

@@ -8,6 +8,8 @@ const PATHS = {
   play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
   pause: '<rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor" stroke="none"/>',
   restart: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4 9"/><path d="M4 4.5V9h4.5"/>',
+  skipBack: '<path d="M11 6l-5.5 6 5.5 6z" fill="currentColor" stroke="none"/><path d="M18.5 6L13 12l5.5 6z" fill="currentColor" stroke="none"/>',
+  skipForward: '<path d="M13 6l5.5 6-5.5 6z" fill="currentColor" stroke="none"/><path d="M5.5 6L11 12l-5.5 6z" fill="currentColor" stroke="none"/>',
   trash: '<path d="M4 7h16"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l.9 12.2h9.2L17.5 7"/><path d="M10 11v5M14 11v5"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   check: '<path d="M5 12.5l4.6 4.5L19 7.5"/>',

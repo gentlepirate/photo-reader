@@ -4,7 +4,7 @@
 
 ## 1. 单元测试
 
-命令：`npx vitest run`　结果：**8 个文件，137 个用例全部通过**。
+命令：`npx vitest run`　结果：**8 个文件，145 个用例全部通过**。
 
 | 文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
@@ -14,7 +14,7 @@
 | `tests/unit/settings.test.js` | 10 | 默认值、`normalizeSettings` 对非法枚举/越界语速/URL 的处理、`saveSettings`/`loadSettings` 往返、损坏 JSON 兜底、`hasApiKey`、`regionIdForBaseUrl` |
 | `tests/unit/minimax.test.js` | 33 | `normalizeBaseUrl`（拒绝查询参数/非 http）、`hexToBytes`、`extractProviderMessage`/`extractContent` 两种内容形式、`errorFromHttp`（401/403/429/余额/5xx/其他）、`errorFromBaseResp`（2049、1004、1002、余额、未知）、客户端 `testConnection`、`transcribe`、`synthesize`、`synthesizeText`（分片、进度回调、中止）、请求头与请求体形状（`thinking:{type:"disabled"}`、`output_format:"hex"`）、Key 缺失 `CONFIG_MISSING`、网络失败与超时映射 |
 | `tests/unit/history.test.js` | 14 | 使用 `fake-indexeddb`：`addReading` 元数据与标题/摘要兜底、`list` 按时间倒序、`get` 读 `media`、`updateReadingMeta` 白名单字段、`saveAudio` 时长与字节统计、`delete`、`clear`、超过上限自动删除最旧、配额错误映射为 `STORAGE_FULL` |
-| `tests/unit/player.test.js` | 15 | 使用假 `Audio`：`load`、`play`（状态 loading→playing）、暂停/继续、`restart`、切换语速并同步 `playbackRate`、多段 `ended` 自动接下一段、最后一段结束进入 `ended`、`NotAllowedError` → `blocked`、`AbortError` 不置错、空列表拒绝 |
+| `tests/unit/player.test.js` | 21 | 使用假 `Audio`：`load`、`play`（状态 loading→playing）、暂停/继续、`restart`、0.1×–5× 调速与 `playbackRate` 同步、多段 `ended` 自动接下一段、`NotAllowedError` → `blocked`、`AbortError` 不置错、空列表拒绝；`seekTo` 同段跳转、跨分片跳转（暂停不自动播放、播放中继续播放）、`seekBy(±10000)` 边界、跳到末尾与从末尾重播、`ended` 后回到开头 |
 | `tests/unit/updater.test.js` | 19 | `compareVersions`（1.10.0 > 1.9.0、v 前缀、beta 后缀）、`isValidManifestUrl`、`normalizeUpdateManifest`（缺字段、相对地址解析、非法协议、notes 截断）、`UpdateService`：非原生直接返回 web；未配置地址；下载成功后可 `next`/`set`；`autoCheck` 静默失败；清单拉取失败提示；`notifyAppReady` 失败不阻塞；`currentBundleVersion` 回退 |
 
 运行环境：Node 22.19.0，Vitest 5.1.2。
@@ -29,14 +29,14 @@ npm run build
 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome npx playwright test
 ```
 
-结果：**13 个用例全部通过**（约 42 秒）。配置：视口 390×844、`isMobile/hasTouch`、`--autoplay-policy=no-user-gesture-required`、`webServer` 为 `npm run preview`（127.0.0.1:4173）。测试用 `page.route` 拦截 `https://api.minimaxi.com/**` 返回可控的假响应（含 CORS 头），不消耗额度；夹具为 `tests/fixtures/sample-page.png` 与 `tests/fixtures/sample-tts.mp3`。
+结果：**15 个用例全部通过**（约 60 秒）。配置：视口 390×844、`isMobile/hasTouch`、`--autoplay-policy=no-user-gesture-required`、`webServer` 为 `npm run preview`（127.0.0.1:4173）。测试用 `page.route` 拦截 `https://api.minimaxi.com/**` 返回可控的假响应（含 CORS 头），不消耗额度；夹具为 `tests/fixtures/sample-page.png` 与 `tests/fixtures/sample-tts.mp3`。
 
 | # | 用例 | 验证点 |
 | --- | --- | --- |
 | 1 | 首页、导航与 PWA 资源正常 | 首页标题与两个拍摄入口渲染；底部双标签；`manifest.webmanifest`、`sw.js`、图标可访问；无 console/page error |
 | 2 | 设置：没有 Key 时提示、保存后生效、检测连接并跨刷新保留 | 空 Key 保存被拦截并提示；保存后写 localStorage；检测连接显示成功及模型名；刷新后设置仍在 |
 | 3 | 检测连接：错误 Key 给出明确提示，不误报成功 | 401 → 显示“API Key 无效…”，不显示“连接正常” |
-| 4 | 完整链路：选图 → 四角裁剪 → 识字 → 自动朗读 → 历史回看 | 裁剪屏出现且默认四角内缩；提交后结果页显示文字 4 段；player 自动进入 playing；暂停/继续；语速循环 1× → 1.25×；重听回到开头；历史页出现 1 条；打开详情自动播放 |
+| 4 | 完整链路：选图 → 四角裁剪 → 识字 → 自动朗读 → 历史回看 | 裁剪屏出现且默认四角内缩；提交后结果页显示文字 4 段；player 自动进入 playing；暂停/继续；拖动进度到 3 秒；前进 10 秒到末尾（ended）、后退 10 秒回开头；语速面板选档 1.25×、滑块拖到 3.5× 并写入设置、再选回 1.25×；播放中拖动进度继续播放；重听回到开头且保留语速；历史页出现 1 条；打开详情自动播放并显示“音色：博物馆讲解员” |
 | 5 | 四角裁剪：拖动圆点改变输出尺寸；交叉时禁用提交；重置可恢复 | 拖动右上角后输出尺寸变化；把角点拖成交叉后提交按钮 disabled 并出现提示；点“重置四角”恢复可提交 |
 | 6 | 关闭自动朗读：识字并合成语音后保持待播 | autoRead=false 时 player 状态为 ready/blocked 而非 playing；点播放后才 playing |
 | 7 | 识字失败（Key 无效）：显示可操作错误、不写入历史、可直接去设置 | 401 后显示错误卡片与“重试识字”“去设置”；不合成语音；历史为空 |
@@ -116,6 +116,12 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/root/.cache/ms-playwright/chromium-1255/chrome-l
 | 测试 | Vitest 137 通过；Playwright 13 通过 |
 
 **未做的校验**：仍未在真机安装运行——白屏根因（旧 WebView 语法不兼容 / 热更新插件启动干扰 / 其他原生问题）尚未被真机日志确认。
+
+### 1.0.3 朗读控制升级（2026-12-23）
+
+- 单元测试 145 通过（新增/调整：播放器进度跳转与跨分片定位 6 例、0.1×–5× 语速与 9 档循环、设置语速范围与旧默认音色迁移、默认音色校验）。
+- 端到端测试 15 通过：完整链路新增进度拖动、±10 秒跳转、语速无级滑块与档位选择、播放中跳转、设置页档位高亮与默认讲解员音色断言；截图人工检查了 390×844 下的播放器卡片（进度条、10 秒按钮、调速面板）与设置页语速区。
+- 真实接口：用 `Chinese (Mandarin)_News_Anchor`、`female-chengshu`、`Chinese (Mandarin)_Wise_Women`、`female-yujie` 各合成一段 56 字文本，均返回 `status_code: 0` 与 6–8 秒 MP3。
 
 ## 5. 尚未覆盖 / 已知缺口
 

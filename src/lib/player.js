@@ -1,19 +1,34 @@
-import { nextPlaybackSpeed } from './format.js';
+import { clampPlaybackSpeed, nextPlaybackSpeed } from './format.js';
 
-function clampSpeed(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return 1.0;
-  return Math.min(2, Math.max(0.5, number));
+function locateChunk(durations, targetMs) {
+  let before = 0;
+  for (let i = 0; i < durations.length; i += 1) {
+    const duration = durations[i] || 0;
+    if (i === durations.length - 1 || targetMs < before + duration) {
+      return { index: i, offsetMs: Math.max(0, targetMs - before) };
+    }
+    before += duration;
+  }
+  return { index: Math.max(0, durations.length - 1), offsetMs: 0 };
 }
 
 /**
- * 朗读播放器：支持多段音频顺序播放、暂停/继续、重听、循环切换语速。
- * 通过依赖注入的 createAudio 便于在无音频环境下测试；UI 只读取状态并调用方法。
+ * 朗读播放器：支持多段音频顺序播放、暂停/继续、重听、拖动进度、前后跳 10 秒、
+ * 0.1×–5× 无级调速与档位切换。通过依赖注入的 createAudio 便于测试；UI 只读取状态并调用方法。
  */
 export class ReadPlayer {
   constructor({ createAudio, onChange = () => {} } = {}) {
     this.audio = (createAudio || (() => new Audio()))();
     this.audio.preload = 'auto';
+    for (const prop of ['preservesPitch', 'webkitPreservesPitch', 'mozPreservesPitch']) {
+      if (prop in this.audio) {
+        try {
+          this.audio[prop] = true;
+        } catch {
+          /* 忽略：部分环境不允许直接设置 */
+        }
+      }
+    }
     this.onChange = onChange;
     this.chunks = [];
     this.urls = [];
@@ -24,6 +39,8 @@ export class ReadPlayer {
     this.blocked = false;
     this.error = null;
     this._opToken = 0;
+    this._pendingOffsetMs = null;
+    this._pendingResume = false;
     this._bindAudio();
   }
 
@@ -33,15 +50,11 @@ export class ReadPlayer {
       void this._handleEnded();
     });
     audio.addEventListener('timeupdate', () => {
+      if (this._pendingOffsetMs != null) return;
       if (this.status === 'playing' || this.status === 'paused' || this.status === 'blocked') this._emit();
     });
     audio.addEventListener('loadedmetadata', () => {
-      if (!this.chunks.length) return;
-      const duration = Number(audio.duration);
-      if (Number.isFinite(duration) && duration > 0) {
-        this.durations[this.index] = duration * 1000;
-        this._emit();
-      }
+      this._handleLoadedMetadata();
     });
     audio.addEventListener('error', () => {
       if (!this.chunks.length || this.status === 'empty' || this.status === 'paused') return;
@@ -51,18 +64,64 @@ export class ReadPlayer {
     });
   }
 
+  _handleLoadedMetadata() {
+    if (!this.chunks.length) return;
+    const audio = this.audio;
+    const duration = Number(audio.duration);
+    const durationMs = Number.isFinite(duration) && duration > 0 ? duration * 1000 : 0;
+    if (durationMs > 0) this.durations[this.index] = durationMs;
+    if (this._pendingOffsetMs != null) {
+      const offsetMs = durationMs > 0 ? Math.min(Math.max(0, this._pendingOffsetMs), durationMs) : Math.max(0, this._pendingOffsetMs);
+      this._pendingOffsetMs = null;
+      try {
+        audio.currentTime = offsetMs / 1000;
+      } catch {
+        /* 忽略 */
+      }
+      if (this._pendingResume) {
+        this._pendingResume = false;
+        const token = this._opToken;
+        audio.playbackRate = this.speed;
+        Promise.resolve()
+          .then(() => audio.play())
+          .then(() => {
+            if (token !== this._opToken) return;
+            this.status = 'playing';
+            this.blocked = false;
+            this.error = null;
+            this._emit();
+          })
+          .catch((error) => {
+            if (token !== this._opToken) return;
+            this._handlePlayFailure(error, token);
+          });
+      }
+    }
+    this._emit();
+  }
+
+  _totalMs() {
+    return this.durations.reduce((sum, value) => sum + (value || 0), 0);
+  }
+
   getState() {
-    const totalMs = this.durations.reduce((sum, value) => sum + (value || 0), 0);
+    const totalMs = this._totalMs();
     const before = this.durations.slice(0, this.index).reduce((sum, value) => sum + (value || 0), 0);
-    let currentTimeMs = before + Math.min((Number(this.audio.currentTime) || 0) * 1000, this.durations[this.index] || Number.POSITIVE_INFINITY);
+    const chunkDuration = this.durations[this.index];
+    const rawChunkMs =
+      this._pendingOffsetMs != null ? this._pendingOffsetMs : (Number(this.audio.currentTime) || 0) * 1000;
+    const chunkMs = Math.min(rawChunkMs, chunkDuration || Number.POSITIVE_INFINITY);
+    let currentTimeMs = before + chunkMs;
     if (this.status === 'ended') currentTimeMs = totalMs;
+    const clampedCurrent = Math.max(0, Math.min(currentTimeMs, totalMs || currentTimeMs));
     return {
       status: this.status,
       blocked: this.blocked,
       index: this.index,
       chunkCount: this.chunks.length,
-      currentTimeMs: Math.max(0, Math.min(currentTimeMs, totalMs || currentTimeMs)),
+      currentTimeMs: clampedCurrent,
       totalMs,
+      canSeek: this.chunks.length > 0 && totalMs > 0,
       speed: this.speed,
       error: this.error
     };
@@ -113,10 +172,12 @@ export class ReadPlayer {
     this.urls = this.chunks.map((chunk) => URL.createObjectURL(chunk.blob));
     this.durations = this.chunks.map((chunk) => (chunk.durationMs > 0 ? chunk.durationMs : 0));
     this.index = 0;
-    this.speed = clampSpeed(speed);
+    this.speed = clampPlaybackSpeed(speed);
     this.status = 'ready';
     this.blocked = false;
     this.error = null;
+    this._pendingOffsetMs = null;
+    this._pendingResume = false;
     this._setSource(0);
     this._emit();
   }
@@ -142,6 +203,8 @@ export class ReadPlayer {
     if (this.status === 'playing') return true;
     if (this.status === 'ended') {
       this.index = 0;
+      this._pendingOffsetMs = null;
+      this._pendingResume = false;
       this._setSource(0);
     }
     const token = ++this._opToken;
@@ -186,10 +249,92 @@ export class ReadPlayer {
     if (!this.chunks.length) return;
     this._opToken += 1;
     this.index = 0;
+    this._pendingOffsetMs = null;
+    this._pendingResume = false;
     this._setSource(0);
     this.status = 'ready';
     this._emit();
     await this.play();
+  }
+
+  /**
+   * 跳转到指定播放进度（毫秒，基于全部分片的总时长）。
+   * 正在播放时跳转后继续播放；暂停/待播时只移动进度并保持暂停。
+   */
+  seekTo(ms) {
+    if (!this.chunks.length) return 0;
+    const totalMs = this._totalMs();
+    const raw = Number(ms);
+    const target = Number.isFinite(raw) ? Math.min(Math.max(0, raw), totalMs) : 0;
+    if (totalMs <= 0) return target;
+    const wasPlaying = this.status === 'playing' || this.status === 'loading';
+    const prevStatus = this.status;
+    this.error = null;
+    this.blocked = false;
+
+    if (target >= totalMs) {
+      this._opToken += 1;
+      const last = this.chunks.length - 1;
+      this._pendingOffsetMs = null;
+      this._pendingResume = false;
+      if (this.index !== last) {
+        this.index = last;
+        this._setSource(last);
+      }
+      const lastDurationSec = (this.durations[last] || 0) / 1000;
+      if (lastDurationSec > 0) {
+        try {
+          this.audio.currentTime = lastDurationSec;
+        } catch {
+          /* 忽略 */
+        }
+      }
+      this.status = 'ended';
+      this._emit();
+      return target;
+    }
+
+    const { index, offsetMs } = locateChunk(this.durations, target);
+    if (index === this.index) {
+      this._pendingOffsetMs = null;
+      this._pendingResume = false;
+      try {
+        this.audio.currentTime = offsetMs / 1000;
+      } catch {
+        /* 忽略 */
+      }
+      if (wasPlaying) {
+        this.status = 'playing';
+        this.audio.playbackRate = this.speed;
+        try {
+          const playing = this.audio.play();
+          if (playing && typeof playing.catch === 'function') playing.catch(() => {});
+        } catch {
+          /* 忽略 */
+        }
+      } else if (prevStatus === 'ended' || prevStatus === 'blocked') {
+        this.status = 'paused';
+      }
+      this._emit();
+      return target;
+    }
+
+    this._opToken += 1;
+    this.index = index;
+    this._pendingOffsetMs = offsetMs;
+    this._pendingResume = wasPlaying;
+    this._setSource(index);
+    this.status = wasPlaying ? 'loading' : 'paused';
+    this._emit();
+    return target;
+  }
+
+  /** 以当前位置为基准前后跳转（毫秒，可为负数）。 */
+  seekBy(deltaMs) {
+    if (!this.chunks.length) return 0;
+    const delta = Number(deltaMs);
+    if (!Number.isFinite(delta)) return this.getState().currentTimeMs;
+    return this.seekTo(this.getState().currentTimeMs + delta);
   }
 
   async _handleEnded() {
@@ -197,6 +342,8 @@ export class ReadPlayer {
     if (this.index < this.chunks.length - 1) {
       const token = ++this._opToken;
       this.index += 1;
+      this._pendingOffsetMs = null;
+      this._pendingResume = false;
       this.status = 'loading';
       this._setSource(this.index);
       this._emit();
@@ -217,7 +364,7 @@ export class ReadPlayer {
   }
 
   setSpeed(value) {
-    this.speed = clampSpeed(value);
+    this.speed = clampPlaybackSpeed(value);
     this.audio.defaultPlaybackRate = this.speed;
     this.audio.playbackRate = this.speed;
     this._emit();
@@ -238,6 +385,8 @@ export class ReadPlayer {
     this.index = 0;
     this.blocked = false;
     this.error = null;
+    this._pendingOffsetMs = null;
+    this._pendingResume = false;
     this._emit();
   }
 

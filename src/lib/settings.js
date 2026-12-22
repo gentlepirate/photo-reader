@@ -1,3 +1,4 @@
+import { clampPlaybackSpeed } from './format.js';
 import {
   DEFAULT_BASE_URL,
   DEFAULT_OCR_MODEL,
@@ -12,6 +13,10 @@ import {
 
 export const SETTINGS_STORAGE_KEY = 'photo-reader.settings.v1';
 
+/** 音色方案版本：v2 起默认音色改为“博物馆讲解员”（端庄播音女声）。 */
+export const VOICE_SCHEMA_VERSION = 2;
+const LEGACY_DEFAULT_VOICE_IDS = Object.freeze(['female-tianmei']);
+
 /** 官方热更新清单地址（GitHub Pages 托管）；用户可在设置里改成自己的地址。 */
 export const DEFAULT_UPDATE_MANIFEST_URL = 'https://gentlepirate.github.io/photo-reader/updates/latest.json';
 
@@ -21,6 +26,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   ocrModel: DEFAULT_OCR_MODEL,
   ttsModel: DEFAULT_TTS_MODEL,
   voiceId: DEFAULT_VOICE_ID,
+  voiceVersion: VOICE_SCHEMA_VERSION,
   speed: 1.0,
   autoRead: true,
   updateManifestUrl: DEFAULT_UPDATE_MANIFEST_URL,
@@ -44,13 +50,18 @@ export function normalizeSettings(input = {}) {
     }
   }
   const speedNumber = Number(raw.speed);
-  const speed = Number.isFinite(speedNumber) ? Math.min(2, Math.max(0.5, Math.round(speedNumber * 100) / 100)) : 1.0;
+  const speed = Number.isFinite(speedNumber) ? Math.round(clampPlaybackSpeed(speedNumber) * 100) / 100 : 1.0;
+  // 旧版默认音色是甜美女声：未记录方案版本时自动迁移到新的讲解员音色；用户之后手动改回则保留。
+  const rawVoiceId = raw.voiceVersion === VOICE_SCHEMA_VERSION
+    ? raw.voiceId
+    : LEGACY_DEFAULT_VOICE_IDS.includes(raw.voiceId) ? DEFAULT_VOICE_ID : raw.voiceId;
   return {
     apiKey: typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '',
     baseUrl,
     ocrModel: validModel(raw.ocrModel, OCR_MODELS, DEFAULT_OCR_MODEL),
     ttsModel: validModel(raw.ttsModel, TTS_MODELS, DEFAULT_TTS_MODEL),
-    voiceId: validModel(raw.voiceId, VOICES, DEFAULT_VOICE_ID),
+    voiceId: validModel(rawVoiceId, VOICES, DEFAULT_VOICE_ID),
+    voiceVersion: VOICE_SCHEMA_VERSION,
     speed,
     autoRead: raw.autoRead !== false,
     updateManifestUrl: normalizeManifestUrl(raw.updateManifestUrl) || DEFAULT_UPDATE_MANIFEST_URL,

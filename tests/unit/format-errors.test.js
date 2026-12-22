@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatTime, formatDurationLong, formatBytes, formatDateTime, formatSpeed, nextPlaybackSpeed, escapeHtml, PLAYBACK_SPEEDS } from '../../src/lib/format.js';
+import { formatTime, formatDurationLong, formatBytes, formatDateTime, formatSpeed, nextPlaybackSpeed, clampPlaybackSpeed, escapeHtml, PLAYBACK_SPEEDS } from '../../src/lib/format.js';
 import { AppError, ErrorCodes, friendlyMessage, isAbortError, briefDetail } from '../../src/lib/errors.js';
 
 describe('格式化', () => {
@@ -32,12 +32,26 @@ describe('格式化', () => {
     expect(formatSpeed(2)).toBe('2×');
   });
 
-  it('nextPlaybackSpeed 循环切换', () => {
-    expect(PLAYBACK_SPEEDS).toEqual([0.75, 1.0, 1.25, 1.5, 2.0]);
-    expect(nextPlaybackSpeed(0.75)).toBe(1.0);
+  it('nextPlaybackSpeed 按更细的 9 档循环切换，非档位值跳到下一档', () => {
+    expect(PLAYBACK_SPEEDS).toEqual([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]);
+    expect(nextPlaybackSpeed(0.5)).toBe(0.75);
     expect(nextPlaybackSpeed(1.0)).toBe(1.25);
-    expect(nextPlaybackSpeed(2.0)).toBe(0.75);
-    expect(nextPlaybackSpeed(1.7)).toBe(1.0);
+    expect(nextPlaybackSpeed(1.75)).toBe(2.0);
+    expect(nextPlaybackSpeed(3.0)).toBe(0.5);
+    expect(nextPlaybackSpeed(1.33)).toBe(1.5);
+    expect(nextPlaybackSpeed(4.0)).toBe(0.5);
+  });
+
+  it('clampPlaybackSpeed 支持 0.1×–5× 并保留两位小数', () => {
+    expect(clampPlaybackSpeed(0.1)).toBe(0.1);
+    expect(clampPlaybackSpeed(5)).toBe(5);
+    expect(clampPlaybackSpeed(9)).toBe(5);
+    expect(clampPlaybackSpeed(0.01)).toBe(0.1);
+    expect(clampPlaybackSpeed(1.234)).toBe(1.23);
+    expect(clampPlaybackSpeed('bad')).toBe(1);
+    expect(formatSpeed(0.1)).toBe('0.1×');
+    expect(formatSpeed(5)).toBe('5×');
+    expect(formatSpeed(1.35)).toBe('1.35×');
   });
 
   it('formatDateTime 对今天/昨天给出可读文本', () => {

@@ -9,6 +9,7 @@ import {
   normalizeBaseUrl,
   OCR_MODELS,
   VOICES,
+  DEFAULT_VOICE_ID,
   DEFAULT_BASE_URL
 } from '../../src/lib/minimax.js';
 import { AppError, ErrorCodes } from '../../src/lib/errors.js';
@@ -62,10 +63,16 @@ describe('常量与模型', () => {
     expect(OCR_MODELS.map((m) => m.id)).toEqual(['MiniMax-M3']);
   });
 
-  it('音色列表覆盖 8 个经实测的音色', () => {
-    expect(VOICES).toHaveLength(8);
-    expect(VOICES.map((v) => v.id)).toContain('female-tianmei');
-    expect(VOICES.map((v) => v.id)).toContain('Chinese (Mandarin)_News_Anchor');
+  it('音色列表默认是端庄讲解员女声，并保留经实测的备选音色', () => {
+    expect(DEFAULT_VOICE_ID).toBe('Chinese (Mandarin)_News_Anchor');
+    expect(VOICES[0].id).toBe(DEFAULT_VOICE_ID);
+    expect(VOICES.map((v) => v.id)).toEqual(expect.arrayContaining([
+      'Chinese (Mandarin)_News_Anchor',
+      'female-chengshu',
+      'Chinese (Mandarin)_Wise_Women',
+      'female-tianmei'
+    ]));
+    expect(new Set(VOICES.map((v) => v.id)).size).toBe(VOICES.length);
   });
 
   it('normalizeBaseUrl 去除尾部斜杠并拒绝非法地址', () => {

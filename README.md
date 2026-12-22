@@ -11,7 +11,7 @@
 | 拍摄 / 选图 | 原生端提供“拍照”“相册”两个入口（系统相机、系统相册选择器），网页端回退到文件选择 |
 | 四角裁剪拉正 | 画布上四个角点可拖动，单应矩阵透视变换把任意凸四边形拉正成矩形；四角交叉或过近时禁止提交；支持重置、重拍 |
 | 文字识别 | MiniMax-M3 多模态，关闭思考模式（`thinking.type = disabled`），按自然段输出；看不清的字输出 〔?〕；无文字时输出 〔无文字〕 |
-| 自动朗读 | MiniMax `speech-2.8-turbo`（可选 `speech-2.8-hd`），8 个中文音色；播放 / 暂停 / 重听 / 循环切换语速（0.75×、1×、1.25×、1.5×、2×）；超过 1200 字自动分片并顺序播放 |
+| 自动朗读 | MiniMax `speech-2.8-turbo`（可选 `speech-2.8-hd`），10 个中文音色，默认“博物馆讲解员”（端庄播音女声）；播放 / 暂停 / 重听 / 拖动进度 / 前后跳 10 秒 / 0.1×–5× 无级调速 / 9 个常用档位（0.5×–3×）；超过 1200 字自动分片并顺序播放 |
 | 历史记录 | 存在设备本地 IndexedDB（两个仓库：`readings` 元数据与缩略图，`media` 照片与分段音频）；最多保留 40 条，超限自动淘汰最旧；支持回看、重听、重新合成语音、删除、清空 |
 | 设置 | MiniMax API Key、区域（国内站 / 国际站）、OCR 模型、TTS 模型、音色、默认语速、是否自动朗读、“检测连接”、热更新清单地址、启动自动检查开关 |
 | 热更新 | `@capgo/capacitor-updater`：应用启动时后台检查 `latest.json`，有新版本就下载并排队，下次启动生效；也支持设置页手动检查并立即应用；失败由插件自动回滚 |
@@ -37,8 +37,8 @@ photo-reader/
 │   ├── ui/crop-view.js        四角可拖拽的裁剪画布控件
 │   └── lib/                   纯逻辑库（见下）
 ├── tests/
-│   ├── unit/                  8 个 Vitest 单元测试文件（137 个用例）
-│   ├── e2e/app.spec.js        Playwright 端到端测试（13 个用例）
+│   ├── unit/                  8 个 Vitest 单元测试文件（145 个用例）
+│   ├── e2e/app.spec.js        Playwright 端到端测试（15 个用例）
 │   └── fixtures/              书页样例图、样例 TTS 音频
 ├── android/                   Capacitor 生成的安卓工程（Gradle 8.14.3，AGP 8.13.0）
 ├── dist/                      构建产物（同时是热更新 zip 的内容与安卓 assets 来源）
@@ -76,7 +76,7 @@ npm run preview    # 预览 dist/，http://127.0.0.1:4173
 ### 测试
 
 ```bash
-npx vitest run                     # 单元测试：8 文件 137 用例
+npx vitest run                     # 单元测试：8 文件 145 用例
 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome npx playwright test
 npm run test:live                  # 真实接口冒烟（需要环境变量 MINIMAX_API_KEY）
 ```

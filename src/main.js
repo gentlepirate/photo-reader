@@ -32,7 +32,11 @@ import {
   formatBytes,
   formatDateTime,
   escapeHtml,
-  formatSpeed
+  formatSpeed,
+  PLAYBACK_SPEEDS,
+  MIN_PLAYBACK_SPEED,
+  MAX_PLAYBACK_SPEED,
+  PLAYBACK_SPEED_STEP
 } from './lib/format.js';
 import { AppError, ErrorCodes, friendlyMessage, isAbortError } from './lib/errors.js';
 import { icon } from './ui/icons.js';
@@ -92,6 +96,9 @@ class PhotoReaderApp {
     this.toastTimer = null;
     this.keySaveTimer = null;
     this.modalOpen = false;
+    this.speedPanelOpen = false;
+    this.seeking = false;
+    this.speedDragging = false;
 
     this.updater = new UpdateService({
       isNative: this.isNative,
@@ -182,9 +189,29 @@ class PhotoReaderApp {
       case 'player-restart':
         await this.player.restart();
         break;
-      case 'player-speed':
-        this.player.cycleSpeed();
+      case 'player-back':
+        this.player.seekBy(-10000);
         break;
+      case 'player-forward':
+        this.player.seekBy(10000);
+        break;
+      case 'player-speed':
+        this.speedPanelOpen = !this.speedPanelOpen;
+        this.syncPlayerUI(this.player.getState());
+        break;
+      case 'player-speed-preset': {
+        const speed = Number(target.dataset.speed);
+        this.player.setSpeed(speed);
+        this.persistSpeed(speed);
+        break;
+      }
+      case 'setting-speed-preset': {
+        const speed = Number(target.dataset.speed);
+        const range = this.view.querySelector('#setting-speed');
+        if (range) range.value = String(speed);
+        this.syncSettingSpeedUI(speed);
+        break;
+      }
       case 'detail-back':
         await this.go('history');
         break;
@@ -243,6 +270,15 @@ class PhotoReaderApp {
     this.playerState = this.player.getState();
   }
 
+  /** 记住用户在播放器里调好的语速，下次朗读沿用。 */
+  persistSpeed(speed) {
+    try {
+      this.settings = saveSettings({ ...this.settings, speed }, this.storage);
+    } catch {
+      /* 忽略：本地存储不可用时只影响记忆 */
+    }
+  }
+
   destroyCropView() {
     if (this.cropView) {
       this.cropView.destroy();
@@ -283,6 +319,9 @@ class PhotoReaderApp {
     this.current = null;
     this.detail = null;
     this.detailBusy = false;
+    this.speedPanelOpen = false;
+    this.seeking = false;
+    this.speedDragging = false;
     if (screen === 'home' || screen === 'history') await this.loadHistoryList();
     if (screen === 'settings') await this.loadStats();
     this.screen = screen;
@@ -371,12 +410,10 @@ class PhotoReaderApp {
       }
     }
     if (this.screen === 'crop') this.mountCrop();
+    if (this.screen === 'result' || this.screen === 'detail') this.bindPlayerEvents();
     if (this.screen === 'settings') {
       const range = this.view.querySelector('#setting-speed');
-      range?.addEventListener('input', () => {
-        const out = this.view.querySelector('#speed-value');
-        if (out) out.textContent = formatSpeed(Number(range.value));
-      });
+      range?.addEventListener('input', () => this.syncSettingSpeedUI());
       const keyInput = this.view.querySelector('#setting-key');
       if (keyInput) {
         // 填完自动记住 API Key：输入停顿 400ms 或失焦时立即写入本地，无需再点“保存设置”。
@@ -393,6 +430,53 @@ class PhotoReaderApp {
           this.autoSaveApiKey();
         });
       }
+    }
+  }
+
+  /** 同步设置页的语速滑块、数值与档位高亮。 */
+  syncSettingSpeedUI(speed) {
+    const range = this.view.querySelector('#setting-speed');
+    if (!range) return;
+    if (speed != null) range.value = String(speed);
+    const value = Number(range.value);
+    const out = this.view.querySelector('#speed-value');
+    if (out) out.textContent = formatSpeed(value);
+    for (const chip of this.view.querySelectorAll('[data-setting-speed-chips] .speed-chip')) {
+      chip.classList.toggle('is-active', Math.abs(Number(chip.dataset.speed) - value) < 0.005);
+    }
+  }
+
+  /** 绑定播放器的进度拖动与无级调速事件（结果页 / 详情页的卡片每次渲染都会重建）。 */
+  bindPlayerEvents() {
+    const seek = this.view.querySelector('[data-player-seek]');
+    if (seek) {
+      seek.addEventListener('input', () => {
+        this.seeking = true;
+        const ms = Number(seek.value);
+        const total = this.playerState.totalMs || 0;
+        const pct = total > 0 ? Math.max(0, Math.min(100, (ms / total) * 100)) : 0;
+        seek.style.setProperty('--seek-pct', pct.toFixed(2) + '%');
+        const cur = this.view.querySelector('[data-player-current]');
+        if (cur) cur.textContent = formatTime(ms);
+      });
+      seek.addEventListener('change', () => {
+        const ms = Number(seek.value);
+        this.seeking = false;
+        this.player.seekTo(ms);
+      });
+    }
+    const speedRange = this.view.querySelector('[data-player-speed-range]');
+    if (speedRange) {
+      speedRange.addEventListener('input', () => {
+        this.speedDragging = true;
+        this.player.setSpeed(Number(speedRange.value));
+      });
+      speedRange.addEventListener('change', () => {
+        this.speedDragging = false;
+        const speed = Number(speedRange.value);
+        this.player.setSpeed(speed);
+        this.persistSpeed(speed);
+      });
     }
   }
 
@@ -838,16 +922,32 @@ class PhotoReaderApp {
   }
 
   playerCardHtml({ title = '朗读' } = {}) {
+    const speed = this.playerState.speed;
     return (
       '<div class="player-card" data-player-card data-status="ready" data-testid="player">' +
       '<div class="player-top">' +
       '<button class="play-btn" data-action="player-toggle" data-testid="player-toggle" aria-label="播放或暂停">' + icon('play', 26) + '</button>' +
       '<div class="player-meta"><strong>' + esc(title) + '</strong><small data-player-hint data-testid="player-hint">语音已就绪</small></div>' +
       '<button class="icon-btn subtle" data-action="player-restart" data-testid="player-restart" aria-label="重听">' + icon('restart', 20) + '</button>' +
-      '<button class="speed-btn" data-action="player-speed" data-testid="player-speed" aria-label="切换语速">' + formatSpeed(this.playerState.speed) + '</button>' +
+      '<button class="speed-btn" data-action="player-speed" data-testid="player-speed" aria-label="调整语速" aria-expanded="false">' + formatSpeed(speed) + '</button>' +
       '</div>' +
-      '<div class="progress" aria-hidden="true"><div class="progress-fill" data-player-fill></div></div>' +
+      '<input class="seek-input" type="range" min="0" max="1000" step="100" value="0" data-player-seek data-testid="player-seek" aria-label="播放进度" />' +
       '<div class="time-row"><span data-player-current>0:00</span><span data-player-total>0:00</span></div>' +
+      '<div class="player-controls">' +
+      '<button class="jump-btn" data-action="player-back" data-testid="player-back" aria-label="后退 10 秒">' + icon('skipBack', 15) + '<span>10 秒</span></button>' +
+      '<button class="jump-btn" data-action="player-forward" data-testid="player-forward" aria-label="前进 10 秒"><span>10 秒</span>' + icon('skipForward', 15) + '</button>' +
+      '</div>' +
+      '<div class="speed-panel" data-speed-panel hidden>' +
+      '<div class="speed-panel-head"><span>无级调速</span><output data-player-speed-value>' + formatSpeed(speed) + '</output></div>' +
+      '<div class="speed-slider-row">' +
+      '<span class="speed-bound">' + formatSpeed(MIN_PLAYBACK_SPEED) + '</span>' +
+      '<input class="range-input speed-range" type="range" min="' + MIN_PLAYBACK_SPEED + '" max="' + MAX_PLAYBACK_SPEED + '" step="' + PLAYBACK_SPEED_STEP + '" value="' + speed + '" data-player-speed-range data-testid="player-speed-range" aria-label="连续调速，0.1 倍到 5 倍" />' +
+      '<span class="speed-bound">' + formatSpeed(MAX_PLAYBACK_SPEED) + '</span>' +
+      '</div>' +
+      '<div class="speed-chips" role="group" aria-label="常用语速档位">' +
+      PLAYBACK_SPEEDS.map((item) => '<button class="speed-chip" type="button" data-action="player-speed-preset" data-speed="' + item + '">' + formatSpeed(item) + '</button>').join('') +
+      '</div>' +
+      '</div>' +
       '</div>'
     );
   }
@@ -1277,8 +1377,15 @@ class PhotoReaderApp {
       '<label class="field-label" for="setting-tts-model">语音模型</label>' +
       '<select class="select-input" id="setting-tts-model" data-testid="setting-tts-model">' + ttsOptions + '</select>' +
       '<label class="field-label" for="setting-speed">播放语速 <output id="speed-value" data-testid="speed-value">' + formatSpeed(settings.speed) + '</output></label>' +
-      '<input class="range-input" id="setting-speed" data-testid="setting-speed" type="range" min="0.75" max="1.5" step="0.05" value="' + settings.speed + '" />' +
-      '<div class="range-scale"><span>0.75× 慢</span><span>1.5× 快</span></div>' +
+      '<div class="speed-slider-row">' +
+      '<span class="speed-bound">' + formatSpeed(MIN_PLAYBACK_SPEED) + '</span>' +
+      '<input class="range-input speed-range" id="setting-speed" data-testid="setting-speed" type="range" min="' + MIN_PLAYBACK_SPEED + '" max="' + MAX_PLAYBACK_SPEED + '" step="' + PLAYBACK_SPEED_STEP + '" value="' + settings.speed + '" />' +
+      '<span class="speed-bound">' + formatSpeed(MAX_PLAYBACK_SPEED) + '</span>' +
+      '</div>' +
+      '<div class="range-scale"><span>0.1× 慢 · 可拖动无级调速</span><span>5× 快</span></div>' +
+      '<div class="speed-chips" data-setting-speed-chips role="group" aria-label="常用语速档位">' +
+      PLAYBACK_SPEEDS.map((item) => '<button class="speed-chip' + (Math.abs(item - settings.speed) < 0.005 ? ' is-active' : '') + '" type="button" data-action="setting-speed-preset" data-speed="' + item + '">' + formatSpeed(item) + '</button>').join('') +
+      '</div>' +
       '<label class="switch-row" for="setting-auto-read"><span><strong>识别后自动朗读</strong><small>关闭后先显示文字，点播放键才开始读</small></span><input type="checkbox" id="setting-auto-read" data-testid="setting-auto-read"' + (settings.autoRead ? ' checked' : '') + ' /><span class="switch" aria-hidden="true"></span></label>' +
       '</section>' +
 
@@ -1405,14 +1512,37 @@ class PhotoReaderApp {
     if (!scope) return;
     const totalMs = state.totalMs || 0;
     const pct = totalMs > 0 ? Math.max(0, Math.min(100, (state.currentTimeMs / totalMs) * 100)) : 0;
-    const fill = scope.querySelector('[data-player-fill]');
-    if (fill) fill.style.width = pct.toFixed(2) + '%';
+    const seek = scope.querySelector('[data-player-seek]');
+    if (seek) {
+      seek.max = String(Math.max(1, Math.round(totalMs)));
+      if (!this.seeking) seek.value = String(Math.round(state.currentTimeMs));
+      seek.style.setProperty('--seek-pct', pct.toFixed(2) + '%');
+      seek.disabled = !state.canSeek;
+      seek.setAttribute('aria-valuetext', formatTime(state.currentTimeMs) + ' / ' + formatTime(totalMs));
+    }
     const currentEl = scope.querySelector('[data-player-current]');
-    if (currentEl) currentEl.textContent = formatTime(state.currentTimeMs);
+    if (currentEl && !this.seeking) currentEl.textContent = formatTime(state.currentTimeMs);
     const totalEl = scope.querySelector('[data-player-total]');
     if (totalEl) totalEl.textContent = formatTime(totalMs);
     const speedEl = scope.querySelector('[data-action="player-speed"]');
-    if (speedEl) speedEl.textContent = formatSpeed(state.speed);
+    if (speedEl) {
+      speedEl.textContent = formatSpeed(state.speed);
+      speedEl.setAttribute('aria-expanded', this.speedPanelOpen ? 'true' : 'false');
+      speedEl.classList.toggle('is-open', this.speedPanelOpen);
+    }
+    const speedPanel = scope.querySelector('[data-speed-panel]');
+    if (speedPanel) speedPanel.hidden = !this.speedPanelOpen;
+    const speedRange = scope.querySelector('[data-player-speed-range]');
+    if (speedRange && !this.speedDragging) speedRange.value = String(state.speed);
+    const speedValue = scope.querySelector('[data-player-speed-value]');
+    if (speedValue) speedValue.textContent = formatSpeed(state.speed);
+    for (const chip of scope.querySelectorAll('.speed-chip')) {
+      chip.classList.toggle('is-active', Math.abs(Number(chip.dataset.speed) - state.speed) < 0.005);
+    }
+    const backBtn = scope.querySelector('[data-action="player-back"]');
+    if (backBtn) backBtn.disabled = !state.canSeek;
+    const forwardBtn = scope.querySelector('[data-action="player-forward"]');
+    if (forwardBtn) forwardBtn.disabled = !state.canSeek;
 
     const toggle = scope.querySelector('[data-action="player-toggle"]');
     if (toggle) {

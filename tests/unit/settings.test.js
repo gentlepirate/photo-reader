@@ -25,11 +25,25 @@ describe('设置规范化', () => {
     expect(s.updateManifestUrl).toBe(DEFAULT_UPDATE_MANIFEST_URL);
   });
 
-  it('语速被限制在 0.5–2.0', () => {
-    expect(normalizeSettings({ speed: 9 }).speed).toBe(2);
-    expect(normalizeSettings({ speed: -3 }).speed).toBe(0.5);
+  it('语速被限制在 0.1–5.0', () => {
+    expect(normalizeSettings({ speed: 9 }).speed).toBe(5);
+    expect(normalizeSettings({ speed: 0.01 }).speed).toBe(0.1);
+    expect(normalizeSettings({ speed: -3 }).speed).toBe(0.1);
     expect(normalizeSettings({ speed: 1.234 }).speed).toBe(1.23);
     expect(normalizeSettings({ speed: 'abc' }).speed).toBe(1.0);
+  });
+
+  it('旧版默认音色（甜美女声）自动迁移为博物馆讲解员；手动选择后保留', () => {
+    expect(DEFAULT_VOICE_ID).toBe('Chinese (Mandarin)_News_Anchor');
+    expect(normalizeSettings({ voiceId: 'female-tianmei' }).voiceId).toBe(DEFAULT_VOICE_ID);
+    expect(normalizeSettings({ voiceId: 'female-tianmei', voiceVersion: 1 }).voiceId).toBe(DEFAULT_VOICE_ID);
+    const kept = normalizeSettings({ voiceId: 'female-tianmei', voiceVersion: 2 });
+    expect(kept.voiceId).toBe('female-tianmei');
+    expect(kept.voiceVersion).toBe(2);
+    // 已经保存过的新版设置里手动选甜美女声，再读取时不会再被迁移走
+    const storage = createMemoryStorage();
+    saveSettings({ voiceId: 'female-tianmei', voiceVersion: 2 }, storage);
+    expect(loadSettings(storage).voiceId).toBe('female-tianmei');
   });
 
   it('未知模型与音色回退到默认值，合法值保留', () => {

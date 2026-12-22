@@ -24,21 +24,27 @@ export const TTS_MODELS = Object.freeze([
   { id: 'speech-2.8-hd', label: 'speech-2.8-hd', hint: '音质更细腻，速度稍慢' }
 ]);
 
-/** 全部经过真实接口验证可用的中文音色。 */
+/**
+ * 全部经过真实接口验证可用的中文音色。
+ * 默认使用“博物馆讲解员”：MiniMax 系统音色 Chinese (Mandarin)_News_Anchor，
+ * 官方描述为“专业、播音腔的中年女性新闻主播，标准普通话”，端庄沉稳、字正腔圆。
+ */
 export const VOICES = Object.freeze([
-  { id: 'female-tianmei', label: '甜美女声', hint: '清晰亲切，适合长文朗读（推荐）' },
+  { id: 'Chinese (Mandarin)_News_Anchor', label: '博物馆讲解员', hint: '端庄播音女声，字正腔圆（推荐）' },
+  { id: 'female-chengshu', label: '成熟女声', hint: '端庄知性，稳重大气' },
+  { id: 'Chinese (Mandarin)_Wise_Women', label: '阅历女声', hint: '从容抒情，娓娓道来' },
   { id: 'female-yujie', label: '知性女声', hint: '沉稳自然' },
+  { id: 'female-tianmei', label: '甜美女声', hint: '清晰亲切' },
   { id: 'female-shaonv', label: '清亮少女', hint: '年轻、轻快' },
   { id: 'male-qn-jingying', label: '青年男声', hint: '干净沉稳' },
   { id: 'male-qn-badao', label: '低沉男声', hint: '有磁性' },
-  { id: 'Chinese (Mandarin)_Warm_Girl', label: '温暖女声', hint: '柔和、有陪伴感' },
-  { id: 'Chinese (Mandarin)_Gentleman', label: '温润男声', hint: '温和舒缓' },
-  { id: 'Chinese (Mandarin)_News_Anchor', label: '新闻主播', hint: '字正腔圆' }
+  { id: 'Chinese (Mandarin)_Warm_Girl', label: '温暖少女', hint: '柔和、有陪伴感' },
+  { id: 'Chinese (Mandarin)_Gentleman', label: '温润男声', hint: '温和舒缓' }
 ]);
 
 export const DEFAULT_OCR_MODEL = 'MiniMax-M3';
 export const DEFAULT_TTS_MODEL = 'speech-2.8-turbo';
-export const DEFAULT_VOICE_ID = 'female-tianmei';
+export const DEFAULT_VOICE_ID = 'Chinese (Mandarin)_News_Anchor';
 
 const THINKING_DISABLED = Object.freeze({ type: 'disabled' });
 

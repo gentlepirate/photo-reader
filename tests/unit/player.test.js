@@ -41,6 +41,11 @@ class FakeAudio {
   }
   load() {
     this.loadCalls += 1;
+    // 与浏览器一致：切换音频源后播放位置回到 0
+    if (this.src !== this._loadedSrc) {
+      this._loadedSrc = this.src;
+      this.currentTime = 0;
+    }
   }
   removeAttribute(name) {
     if (name === 'src') this.src = '';
@@ -198,17 +203,124 @@ describe('ReadPlayer', () => {
     expect(player.getState().totalMs).toBe(1500);
   });
 
-  it('cycleSpeed 与 setSpeed 调整播放速率并限制范围', () => {
+  it('cycleSpeed 与 setSpeed 调整播放速率，范围 0.1×–5×', () => {
     player.load([{ blob: blob('a'), durationMs: 1000 }]);
     player.cycleSpeed();
     expect(player.getState().speed).toBe(1.25);
     expect(audio.playbackRate).toBe(1.25);
     player.setSpeed(9);
-    expect(player.getState().speed).toBe(2);
-    player.setSpeed(0.1);
-    expect(player.getState().speed).toBe(0.5);
+    expect(player.getState().speed).toBe(5);
+    expect(audio.playbackRate).toBe(5);
+    player.setSpeed(0.01);
+    expect(player.getState().speed).toBe(0.1);
+    player.setSpeed(1.35);
+    expect(player.getState().speed).toBe(1.35);
+    expect(audio.playbackRate).toBe(1.35);
     player.setSpeed('bad');
     expect(player.getState().speed).toBe(1);
+  });
+
+  it('load 时语速同样支持 0.1×–5×，越界值会被校正', () => {
+    player.load([{ blob: blob('a'), durationMs: 1000 }], { speed: 4.5 });
+    expect(player.getState().speed).toBe(4.5);
+    expect(audio.defaultPlaybackRate).toBe(4.5);
+    player.load([{ blob: blob('a'), durationMs: 1000 }], { speed: 0.05 });
+    expect(player.getState().speed).toBe(0.1);
+    expect(player.getState().canSeek).toBe(true);
+  });
+
+  it('seekTo 在同一分片内移动进度，暂停状态保持暂停', async () => {
+    player.load([{ blob: blob('a'), durationMs: 5000 }]);
+    await player.play();
+    player.pause();
+    player.seekTo(2300);
+    expect(audio.currentTime).toBeCloseTo(2.3, 5);
+    const state = player.getState();
+    expect(state.currentTimeMs).toBe(2300);
+    expect(state.status).toBe('paused');
+  });
+
+  it('seekBy 按 ±10 秒前后跳，并限制在 0 与总时长之间', async () => {
+    player.load([{ blob: blob('a'), durationMs: 6000 }, { blob: blob('b'), durationMs: 6000 }, { blob: blob('c'), durationMs: 6000 }]);
+    await player.play();
+    audio.currentTime = 2;
+    audio.emit('timeupdate');
+    expect(player.getState().currentTimeMs).toBe(2000);
+    // 前进 10 秒：跨到第三段
+    player.seekBy(10000);
+    expect(player.getState().index).toBe(2);
+    expect(player.getState().currentTimeMs).toBe(12000);
+    expect(audio.src).toBe('blob:test-3');
+    expect(player.getState().status).toBe('loading');
+    audio.duration = 6;
+    audio.emit('loadedmetadata');
+    await flush();
+    expect(audio.currentTime).toBeCloseTo(0, 5);
+    expect(player.getState().status).toBe('playing');
+    expect(audio.playCalls).toBe(2);
+    // 后退 10 秒：12 秒 - 10 秒 = 第 1 段第 2 秒
+    audio.currentTime = 0;
+    audio.emit('timeupdate');
+    expect(player.getState().currentTimeMs).toBe(12000);
+    player.seekBy(-10000);
+    expect(player.getState().index).toBe(0);
+    expect(player.getState().currentTimeMs).toBeCloseTo(2000, 5);
+    expect(audio.src).toBe('blob:test-1');
+    audio.duration = 6;
+    audio.emit('loadedmetadata');
+    await flush();
+    expect(audio.currentTime).toBeCloseTo(2, 5);
+    expect(player.getState().status).toBe('playing');
+    // 底部边界：不会小于 0
+    player.seekBy(-999999);
+    expect(player.getState().index).toBe(0);
+    expect(player.getState().currentTimeMs).toBe(0);
+  });
+
+  it('跨分片拖动进度：暂停时切到目标分片并在元数据就绪后定位，且不自动播放', async () => {
+    player.load([{ blob: blob('a'), durationMs: 5000 }, { blob: blob('b'), durationMs: 5000 }, { blob: blob('c'), durationMs: 5000 }]);
+    await player.play();
+    player.pause();
+    const callsBefore = audio.playCalls;
+    player.seekTo(7800);
+    expect(player.getState().index).toBe(1);
+    expect(player.getState().currentTimeMs).toBe(7800);
+    expect(audio.src).toBe('blob:test-2');
+    expect(player.getState().status).toBe('paused');
+    audio.duration = 5;
+    audio.emit('loadedmetadata');
+    expect(audio.currentTime).toBeCloseTo(2.8, 5);
+    expect(audio.playCalls).toBe(callsBefore);
+    expect(player.getState().currentTimeMs).toBeCloseTo(7800, 3);
+  });
+
+  it('seekTo 到末尾进入 ended，再 play 从头播放；seekTo(0) 从 ended 回到开头暂停', async () => {
+    player.load([{ blob: blob('a'), durationMs: 4000 }, { blob: blob('b'), durationMs: 4000 }]);
+    await player.play();
+    player.seekTo(8000);
+    expect(player.getState().status).toBe('ended');
+    expect(player.getState().currentTimeMs).toBe(8000);
+    expect(player.getState().index).toBe(1);
+    await player.play();
+    expect(player.getState().status).toBe('playing');
+    expect(player.getState().index).toBe(0);
+    expect(player.getState().currentTimeMs).toBe(0);
+    audio.emit('ended');
+    await flush();
+    audio.currentTime = 4;
+    audio.emit('ended');
+    await flush();
+    expect(player.getState().status).toBe('ended');
+    player.seekTo(0);
+    expect(player.getState().status).toBe('paused');
+    expect(player.getState().index).toBe(0);
+    expect(player.getState().currentTimeMs).toBe(0);
+  });
+
+  it('没有分片时 seekTo / seekBy 安全返回 0', () => {
+    expect(player.seekTo(1000)).toBe(0);
+    expect(player.seekBy(10000)).toBe(0);
+    expect(player.getState().canSeek).toBe(false);
   });
 
   it('stop 释放 Blob URL 并回到空状态', async () => {

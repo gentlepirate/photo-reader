@@ -17,7 +17,8 @@ const BASE_SETTINGS = {
   baseUrl: 'https://api.minimaxi.com',
   ocrModel: 'MiniMax-M3',
   ttsModel: 'speech-2.8-turbo',
-  voiceId: 'female-tianmei',
+  voiceId: 'Chinese (Mandarin)_News_Anchor',
+  voiceVersion: 2,
   speed: 1.0,
   autoRead: true,
   updateManifestUrl: '',
@@ -192,6 +193,14 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await expect(page.locator('[data-testid="setting-key"]')).toHaveAttribute('type', 'text');
     await page.locator('[data-testid="toggle-key"]').click();
     await expect(page.locator('[data-testid="setting-key"]')).toHaveAttribute('type', 'password');
+    // 默认音色是端庄的博物馆讲解员（播音女声），语速滑块覆盖 0.1×–5× 并带更细的档位
+    await expect(page.locator('[data-testid="setting-voice"]')).toHaveValue('Chinese (Mandarin)_News_Anchor');
+    await expect(page.locator('[data-testid="setting-voice"] option:checked')).toContainText('博物馆讲解员');
+    await expect(page.locator('[data-testid="setting-speed"]')).toHaveAttribute('min', '0.1');
+    await expect(page.locator('[data-testid="setting-speed"]')).toHaveAttribute('max', '5');
+    await page.locator('[data-action="setting-speed-preset"][data-speed="2.5"]').click();
+    await expect(page.locator('[data-testid="speed-value"]')).toHaveText('2.5×');
+    await expect(page.locator('[data-testid="setting-speed"]')).toHaveValue('2.5');
     await page.locator('[data-testid="setting-voice"]').selectOption('female-yujie');
     await page.locator('[data-testid="setting-speed"]').fill('1.25');
     await expect(page.locator('[data-testid="speed-value"]')).toHaveText('1.25×');
@@ -296,7 +305,7 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await expect(page.locator('[data-testid="player-hint"]')).toHaveText('正在朗读');
     await expect(page.locator('[data-player-total]')).not.toHaveText('0:00');
     await page.waitForTimeout(500);
-    const progressBefore = await page.locator('[data-player-fill]').evaluate((el) => parseFloat(el.style.width));
+    const progressBefore = await page.locator('[data-testid="player-seek"]').evaluate((el) => parseFloat(el.style.getPropertyValue('--seek-pct')));
     expect(progressBefore).toBeGreaterThan(0);
 
     // 校验发给 MiniMax 的识字请求
@@ -316,20 +325,49 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     expect(mock.ttsBodies).toHaveLength(1);
     expect(mock.ttsBodies[0]).toMatchObject({
       model: 'speech-2.8-turbo',
-      voice_setting: { voice_id: 'female-tianmei', speed: 1.0 },
+      voice_setting: { voice_id: 'Chinese (Mandarin)_News_Anchor', speed: 1.0 },
       audio_setting: { format: 'mp3', bitrate: 64000, sample_rate: 32000, channel: 1 },
       output_format: 'hex',
       stream: false
     });
     expect(mock.ttsBodies[0].text).toContain('人体就像一座精密运转的城市');
 
-    // 暂停 / 语速 / 继续 / 重听
+    // 暂停 / 拖动进度 / 前后跳 10 秒 / 无级调速与选档 / 继续 / 重听
     await page.locator('[data-testid="player-toggle"]').click();
     await waitForPlayerStatus(page, 'paused');
     await expect(page.locator('[data-testid="player-hint"]')).toHaveText('已暂停');
+
+    // 把进度拖到 3 秒（样例音频约 6 秒）
+    await page.locator('[data-testid="player-seek"]').fill('3000');
+    await expect(page.locator('[data-player-current]')).toHaveText('0:03');
+    await waitForPlayerStatus(page, 'paused');
+
+    // 前进 10 秒：越过结尾进入“朗读完毕”；后退 10 秒：回到开头并暂停
+    await page.locator('[data-testid="player-forward"]').click();
+    await waitForPlayerStatus(page, 'ended');
+    await expect(page.locator('[data-player-current]')).toHaveText('0:06');
+    await page.locator('[data-testid="player-back"]').click();
+    await waitForPlayerStatus(page, 'paused');
+    await expect(page.locator('[data-player-current]')).toHaveText('0:00');
+
+    // 语速面板：选档 1.25× → 无级拖到 3.5× → 再选回 1.25×
     await page.locator('[data-testid="player-speed"]').click();
+    await expect(page.locator('[data-testid="player-speed"]')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('[data-speed-panel]')).toBeVisible();
+    await page.locator('[data-action="player-speed-preset"][data-speed="1.25"]').click();
     await expect(page.locator('[data-testid="player-speed"]')).toHaveText('1.25×');
+    await expect(page.locator('[data-testid="player-speed-range"]')).toHaveValue('1.25');
+    await page.locator('[data-testid="player-speed-range"]').fill('3.5');
+    await expect(page.locator('[data-testid="player-speed"]')).toHaveText('3.5×');
+    expect(await page.evaluate(() => window.__photoReaderApp.player.audio.playbackRate)).toBe(3.5);
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('photo-reader.settings.v1')).speed)).toBe(3.5);
+    await page.locator('[data-action="player-speed-preset"][data-speed="1.25"]').click();
+    await expect(page.locator('[data-testid="player-speed"]')).toHaveText('1.25×');
+
+    // 播放中拖动进度会继续播放；重听保留语速
     await page.locator('[data-testid="player-toggle"]').click();
+    await waitForPlayerStatus(page, 'playing');
+    await page.locator('[data-testid="player-seek"]').fill('1000');
     await waitForPlayerStatus(page, 'playing');
     await page.locator('[data-testid="player-restart"]').click();
     await waitForPlayerStatus(page, 'playing');
@@ -357,7 +395,7 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await expect(page.locator('[data-testid="screen-detail"]')).toBeVisible();
     await expect(page.locator('[data-testid="detail-text"] p')).toHaveCount(4);
     await expect(page.locator('[data-testid="detail-photo"]')).toBeVisible();
-    await expect(page.locator('[data-testid="detail-meta"]')).toContainText('音色：甜美女声');
+    await expect(page.locator('[data-testid="detail-meta"]')).toContainText('音色：博物馆讲解员');
     await waitForPlayerStatus(page, 'playing');
     await page.locator('[data-testid="player-toggle"]').click();
     await waitForPlayerStatus(page, 'paused');
@@ -578,7 +616,7 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     expect(mock.ttsBodies.length).toBeGreaterThanOrEqual(3);
     for (const body of mock.ttsBodies) {
       expect(Array.from(body.text).length).toBeLessThanOrEqual(1200);
-      expect(body.voice_setting.voice_id).toBe('female-tianmei');
+      expect(body.voice_setting.voice_id).toBe('Chinese (Mandarin)_News_Anchor');
     }
     const joined = mock.ttsBodies.map((body) => body.text).join('').replace(/\s+/g, '');
     expect(joined).toBe(('长文测试' + longText).replace(/\s+/g, ''));

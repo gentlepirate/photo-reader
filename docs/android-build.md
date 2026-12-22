@@ -110,6 +110,26 @@ $BT/aapt2 dump badging android/app/build/outputs/apk/debug/app-debug.apk | head 
 $BT/apksigner verify --verbose android/app/build/outputs/apk/debug/app-debug.apk | head
 ```
 
+### 发布 APK 到 GitHub Release
+
+当前 `GITHUB_TOKEN`（fine-grained，Contents / Workflows / Pages / Actions 读写）即可创建 Release 并上传资产，**不需要额外授权**。
+
+- 标签建议用 `apk-<版本>`，不要用 `v*`：`v*` 标签会触发 `.github/workflows/pages.yml` 自动发布网页版与热更新清单。
+- 用 API 上传（示例，APK 路径按实际替换）：
+
+```bash
+REL=$(curl -sS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+  -H "Content-Type: application/json" https://api.github.com/repos/gentlepirate/photo-reader/releases \
+  -d '{"tag_name":"apk-1.0.2","name":"拍读 1.0.2","prerelease":true,"body":"更新说明"}')
+ID=$(echo "$REL" | jq -r .id)
+curl -sS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+  -H "Content-Type: application/vnd.android.package-archive" \
+  --data-binary @release/photo-reader-1.0.2-debug.apk \
+  "https://uploads.github.com/repos/gentlepirate/photo-reader/releases/$ID/assets?name=photo-reader-1.0.2-debug.apk"
+```
+
+已发布：<https://github.com/gentlepirate/photo-reader/releases/tag/apk-1.0.2>（`photo-reader-1.0.2-debug.apk`，4,761,745 字节，匿名下载已验证）。
+
 ## 5. 应用图标与启动图
 
 `scripts/make-icons.py` 同时生成两套资源（只需 Pillow）：
