@@ -163,3 +163,15 @@ python3 scripts/make-icons.py --android  # 只更新安卓图标/启动图
 | 改了 Web 代码但 APK 里没变 | 忘了 `npm run cap:sync`（只 `npm run build` 只更新 `dist/`，不会进安卓 assets）。 |
 | 热更新 zip 装上后白屏 | zip 必须把 `index.html` 放在根（或唯一子目录），不能包含 `dist/` 外层目录；见 [updates.md](updates.md)。 |
 | 内存不足 / 卡在 `compileDebugJavaWithJavac` | 本环境 2 核 5GB，建议 `--no-daemon` 并关闭其他重任务；`gradle.properties` 的 `org.gradle.jvmargs` 为 -Xmx1536m。 |
+
+### 1.1.0 自动边框 + 逐句合成 + 多主题（2026-12-23）
+
+| 项 | 结果 |
+| --- | --- |
+| 产物 | `release/photo-reader-1.1.0-debug.apk`（4,775,401 字节，sha256 `4f3df673…34d3`），versionCode 5 / versionName 1.1.0 |
+| ZIP 交付 | `release/photo-reader-1.1.0-apk.zip`（4,395,388 字节，sha256 `f6c57ec4…5a682`） |
+| 签名 | debug 签名，证书 SHA-256 `79ccbb6c…007e`（与 1.0.2/1.0.3 相同，可直接覆盖安装） |
+| 发布 | GitHub Release tag `apk-1.1.0`；Pages 直链 `https://gentlepirate.github.io/photo-reader/downloads/photo-reader-1.1.0-apk.zip`（同目录补回 1.0.3 ZIP） |
+| 密钥扫描 | 解包 APK `assets/` 搜索 `sk-[A-Za-z0-9]{16,}` 与 `MINIMAX_API_KEY` 无命中 |
+| 网页版 / 热更新 | 已发布 1.1.0：`updates/latest.json` + `updates/photo-reader-web-1.1.0.zip`（340.5 KB） |
+| 未验证 | 真机安装与 WebView 行为、硬件返回键 `popstate` |
