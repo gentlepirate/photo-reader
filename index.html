@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1f5c4d" />
+    <meta name="color-scheme" content="light" />
+    <meta name="description" content="拍读：拍下书页，自动拉正成矩形，识别文字并朗读。支持安卓 APK 与网页版。" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <title>拍读 · 拍下书页，听见文字</title>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <main id="view" class="view" aria-live="polite"></main>
+      <nav id="tabbar" class="tabbar" aria-label="主导航"></nav>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="assertive"></div>
+    <div id="overlay-root"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

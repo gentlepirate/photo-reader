@@ -1,0 +1,24 @@
+# 依赖与构建产物
+node_modules/
+dist/
+release/
+test-results/
+playwright-report/
+
+# 安卓构建产物与本地配置
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/local.properties
+android/.idea/
+android/*.iml
+android/app/release/
+*.jks
+*.keystore
+keystore.properties
+
+# 其他
+.DS_Store
+*.log
+.vite/

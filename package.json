@@ -1,0 +1,32 @@
+{
+  "name": "photo-reader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "拍读：拍下书页，识别文字并朗读（Android APK / PWA / 微信小程序）",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test",
+    "test:all": "npm run test && npm run test:e2e",
+    "test:live": "node scripts/live-smoke.mjs",
+    "pack:update": "node scripts/pack-update.mjs",
+    "cap:sync": "npm run build && npx cap sync android",
+    "icons": "python3 scripts/make-icons.py"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.1",
+    "@capacitor/core": "8.7.1",
+    "@capgo/capacitor-updater": "^8.54.7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.1",
+    "@playwright/test": "1.66.1",
+    "fake-indexeddb": "^6.2.4",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
