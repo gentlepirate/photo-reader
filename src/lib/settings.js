@@ -12,6 +12,9 @@ import {
 
 export const SETTINGS_STORAGE_KEY = 'photo-reader.settings.v1';
 
+/** 官方热更新清单地址（GitHub Pages 托管）；用户可在设置里改成自己的地址。 */
+export const DEFAULT_UPDATE_MANIFEST_URL = 'https://gentlepirate.github.io/photo-reader/updates/latest.json';
+
 export const DEFAULT_SETTINGS = Object.freeze({
   apiKey: '',
   baseUrl: DEFAULT_BASE_URL,
@@ -20,7 +23,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   voiceId: DEFAULT_VOICE_ID,
   speed: 1.0,
   autoRead: true,
-  updateManifestUrl: '',
+  updateManifestUrl: DEFAULT_UPDATE_MANIFEST_URL,
   autoUpdate: true
 });
 
@@ -50,7 +53,7 @@ export function normalizeSettings(input = {}) {
     voiceId: validModel(raw.voiceId, VOICES, DEFAULT_VOICE_ID),
     speed,
     autoRead: raw.autoRead !== false,
-    updateManifestUrl: normalizeManifestUrl(raw.updateManifestUrl),
+    updateManifestUrl: normalizeManifestUrl(raw.updateManifestUrl) || DEFAULT_UPDATE_MANIFEST_URL,
     autoUpdate: raw.autoUpdate !== false
   };
 }

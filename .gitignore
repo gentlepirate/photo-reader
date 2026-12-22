@@ -4,6 +4,7 @@ dist/
 release/
 test-results/
 playwright-report/
+.pages-stage/
 
 # 安卓构建产物与本地配置
 android/.gradle/

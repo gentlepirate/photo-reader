@@ -105,9 +105,9 @@ npm run pack:update                 # 版本取自 package.json，例如 1.1.0
 
 | 位置 | 当前值 | 说明 |
 | --- | --- | --- |
-| `package.json` → `version` | 1.0.0 | Web 资源版本，注入为 `__APP_VERSION__`，也是热更新比较的基准 |
-| `android/app/build.gradle` → `versionName` | 1.0.0 | 展示给用户的 APK 版本 |
-| `android/app/build.gradle` → `versionCode` | 1 | 安卓安装升级依据，必须递增，不能热更新 |
+| `package.json` → `version` | 1.0.1 | Web 资源版本，注入为 `__APP_VERSION__`，也是热更新比较的基准 |
+| `android/app/build.gradle` → `versionName` | 1.0.1 | 展示给用户的 APK 版本 |
+| `android/app/build.gradle` → `versionCode` | 2 | 安卓安装升级依据，必须递增，不能热更新 |
 
 发布流程建议：每次发版同时递增 `package.json.version`；出新 APK 时递增 `versionName` 与 `versionCode` 并保持 `versionName` 与 Web 版本一致或更高。
 
@@ -116,3 +116,39 @@ npm run pack:update                 # 版本取自 package.json，例如 1.1.0
 - **GitHub Pages / 任意对象存储（OSS/COS/R2）/ 自建 Nginx** 都可以，只要：HTTPS、能被手机直接访问、`latest.json` 不被缓存（建议 `Cache-Control: no-store`）、zip 允许大文件下载。
 - 不能放在会强制登录、需要 Cookie 或需要自定义鉴权的地址上（插件下载 zip 与前端 `fetch` 都是无凭据请求）。
 - 更新源地址在“设置 → 更新清单地址”里填写，例如 `https://example.com/updates/latest.json`。
+
+### 7.1 当前官方更新源：GitHub Pages
+
+仓库：`https://github.com/gentlepirate/photo-reader`（公开，开源代码在 `main` 分支；发布内容在独立的 `gh-pages` 分支，不污染源码树）。
+
+| 用途 | 地址 |
+| --- | --- |
+| 网页版在线体验（PWA） | `https://gentlepirate.github.io/photo-reader/` |
+| 热更新清单（安卓端“更新清单地址”默认值） | `https://gentlepirate.github.io/photo-reader/updates/latest.json` |
+| 热更新包 | `https://gentlepirate.github.io/photo-reader/updates/photo-reader-web-<version>.zip` |
+
+- 默认值定义在 `src/lib/settings.js` 的 `DEFAULT_UPDATE_MANIFEST_URL`：设置里留空或填了无效地址时回退到它；填自定义地址则覆盖它。要换域名就改这个常量并重新发版。
+- `gh-pages` 分支根目录 = `dist/` 网页版 + `updates/`（`latest.json` 与历史 zip 全部保留）。GitHub Pages 强制 HTTPS，带 `Access-Control-Allow-Origin: *`，无需登录即可下载，满足热更新源要求。
+- GitHub Pages 默认给静态文件 `Cache-Control: max-age=600`（约 10 分钟）；`UpdateService` 拉清单时用了 `cache: 'no-store'`，刚发布的版本一般可立即看到。
+- 限制：站点与仓库建议不超过 1 GB（单个 zip 约 330 KB，足够发很多个版本）；免费账户要求仓库公开；Pages 地址在中国大陆的可达性没有保障，若手机访问不畅，换对象存储/自建域名即可（同一条发布链路，改传目录即可）。
+
+### 7.2 发布到 GitHub Pages（`npm run publish:pages`）
+
+前置：本机有 `GITHUB_TOKEN` 环境变量（classic PAT，勾选 `repo` 权限；只在请求时用，不写进仓库和 `.git/config`）。
+
+```bash
+# 1) 改 package.json 的 version（例如 1.1.0）并写更新说明
+npm run build
+npm run pack:update -- --notes "本次更新说明"
+# 2) 发布：校验 zip 与 dist 一致 → 更新 gh-pages（保留历史 zip）→ 首次自动开启 Pages → 等构建完成
+npm run publish:pages
+# 演练（只组装到 .pages-stage/，不推送）：
+npm run publish:pages -- --dry-run
+```
+
+脚本行为：
+
+1. 校验 `release/latest.json` 版本与 `package.json` 一致、zip 文件列表与内容逐一与 `dist/` 相同（防止清单是新的、包是旧的）。
+2. 克隆已有 `gh-pages`，保留 `.git` 与 `updates/*.zip`，清掉旧网页版文件后写入新的 `dist/`、`.nojekyll`、`updates/<zip>` 与 `updates/latest.json`。
+3. 提交并强制推送到 `gh-pages`；调用 Pages API 开启/校正来源为 `gh-pages` 根目录，并轮询 `pages/builds/latest` 直到 `built`。
+4. 打印站点地址、清单地址与更新包地址。

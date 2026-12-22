@@ -110,6 +110,14 @@ cd android && ./gradlew assembleDebug   # 或 assembleRelease
 - [docs/testing.md](docs/testing.md) —— 测试策略、用例清单、真实接口走查记录
 - [docs/decisions.md](docs/decisions.md) —— 关键设计决策与理由
 
+## 在线体验与热更新发布（GitHub Pages）
+
+- 仓库：https://github.com/gentlepirate/photo-reader （`main` 为源码；`gh-pages` 为发布内容）
+- 网页版在线体验：https://gentlepirate.github.io/photo-reader/
+- 热更新清单（安卓端默认更新源）：https://gentlepirate.github.io/photo-reader/updates/latest.json
+
+发一个新版只需三步：改 `package.json` 的 `version` → `npm run build && npm run pack:update -- --notes "更新说明"` → `npm run publish:pages`（需要 `GITHUB_TOKEN`，classic PAT 勾选 `repo`）。详见 [docs/updates.md](docs/updates.md) 第 7 节。
+
 ## 已知限制
 
 1. 安卓包尚未在真机 / 模拟器上安装走查（本环境没有 KVM，模拟器不可用）；APK 只完成了可编译、可校验签名的静态验证。

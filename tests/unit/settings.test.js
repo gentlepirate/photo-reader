@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_UPDATE_MANIFEST_URL,
   normalizeSettings,
   loadSettings,
   saveSettings,
@@ -21,7 +22,7 @@ describe('设置规范化', () => {
     expect(s.voiceId).toBe(DEFAULT_VOICE_ID);
     expect(s.autoRead).toBe(true);
     expect(s.autoUpdate).toBe(true);
-    expect(s.updateManifestUrl).toBe('');
+    expect(s.updateManifestUrl).toBe(DEFAULT_UPDATE_MANIFEST_URL);
   });
 
   it('语速被限制在 0.5–2.0', () => {
@@ -55,10 +56,11 @@ describe('设置规范化', () => {
     expect(normalizeSettings({ baseUrl: 'https://example.com/?a=1' }).baseUrl).toBe(DEFAULT_BASE_URL);
   });
 
-  it('更新清单地址只接受 http/https，其他情况置空', () => {
+  it('更新清单地址只接受 http/https；空值或无效值回退到官方更新源', () => {
     expect(normalizeSettings({ updateManifestUrl: 'https://example.com/app/latest.json' }).updateManifestUrl).toBe('https://example.com/app/latest.json');
-    expect(normalizeSettings({ updateManifestUrl: 'not-a-url' }).updateManifestUrl).toBe('');
-    expect(normalizeSettings({ updateManifestUrl: 'javascript:alert(1)' }).updateManifestUrl).toBe('');
+    expect(normalizeSettings({ updateManifestUrl: 'not-a-url' }).updateManifestUrl).toBe(DEFAULT_UPDATE_MANIFEST_URL);
+    expect(normalizeSettings({ updateManifestUrl: 'javascript:alert(1)' }).updateManifestUrl).toBe(DEFAULT_UPDATE_MANIFEST_URL);
+    expect(normalizeSettings({ updateManifestUrl: '' }).updateManifestUrl).toBe(DEFAULT_UPDATE_MANIFEST_URL);
     expect(normalizeSettings({ autoUpdate: false }).autoUpdate).toBe(false);
   });
 
