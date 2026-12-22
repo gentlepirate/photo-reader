@@ -94,6 +94,8 @@ cd android && ./gradlew assembleDebug   # 或 assembleRelease
 
 ## 安全与隐私
 
+> ⚠️ **长期纪律（未建立后端前永久有效）**：MiniMax API Key **绝不**内置到任何前端产物——包括 PWA 网页、安卓 APK、热更新包、未来的微信小程序 / iOS 包。Key 只能由用户在本机设置页填写一次并保存在设备本地；**每次发版前必须提醒用户确认这一点**。详见 [docs/decisions.md](docs/decisions.md) D-15 与 [docs/updates.md](docs/updates.md) 开头的发版纪律。
+
 - **API Key 只存在设备本地的 `localStorage`**，随请求直接发往 MiniMax，设备与 MiniMax 之间没有其他服务器；仓库里不含任何 Key，构建产物里也不含。
 - 历史记录（照片、识别文字、语音）全部保存在设备本地 IndexedDB，不上传、不云同步；卸载应用或清除应用数据会一并删除。
 - 提示“公用/共享手机不要保存 Key”：界面上 Key 输入框为密码框，可切换显示。

@@ -1,5 +1,11 @@
 # 热更新（不重装 APK 更新网页部分）
 
+> ⛔ **发版纪律（未建立后端前长期有效，每次发版必做，详见 [decisions.md](decisions.md) D-15）**
+>
+> 1. **先提醒用户**：现在还没有后端，MiniMax API Key 不能放进前端（APK / PWA / 微信小程序 / 热更新包），Key 只能由用户在自己的设备上填写并保存在本机。
+> 2. **发版前检查**：确认 `src/`、`public/`、`index.html`、`dist/`、`android/app/src/main/assets/public/`、`release/` 里没有任何真实 Key（搜索 `eyJ`、`sk-` 或直接核对 `MINIMAX_API_KEY` 的值）；确认没有把 Key 写进 `VITE_*` 构建变量或 `.env*` 提交进仓库。
+> 3. **出现后端之前，不要为了让用户少填一次而把 Key 硬编码或打包进任何前端产物。** 用户只需要填一次，本机会自动记住。
+
 “拍读”的 APK 是一个 Capacitor WebView 壳 + 内置的 `dist/` 静态资源。**只要改动只涉及 Web 资源**（界面、文案、OCR 提示词、分片规则、播放逻辑、设置项、甚至切换模型/音色的选项），就可以通过热更新把新的 `dist/` 推给已安装的 APK，用户不需要重新下载安装 APK。
 
 ## 1. 什么时候能热更新，什么时候必须重装 APK
