@@ -116,7 +116,12 @@ cd android && ./gradlew assembleDebug   # 或 assembleRelease
 - 网页版在线体验：https://gentlepirate.github.io/photo-reader/
 - 热更新清单（安卓端默认更新源）：https://gentlepirate.github.io/photo-reader/updates/latest.json
 
-发一个新版只需三步：改 `package.json` 的 `version` → `npm run build && npm run pack:update -- --notes "更新说明"` → `npm run publish:pages`（需要 `GITHUB_TOKEN`，classic PAT 勾选 `repo`）。详见 [docs/updates.md](docs/updates.md) 第 7 节。
+发新版两种方式：
+
+- **网页一键发版**：仓库 Actions → 「发布到 GitHub Pages」→ Run workflow（可填更新说明），约 1–2 分钟生效。
+- **本地命令行**：改 `package.json` 的 `version` → `npm run build && npm run pack:update -- --notes "更新说明"` → `GITHUB_TOKEN=… npm run publish:pages`。
+
+详见 [docs/updates.md](docs/updates.md) 第 7 节（含「GITHUB_TOKEN 怎么生成」7.4）。
 
 ## 已知限制
 

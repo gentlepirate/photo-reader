@@ -152,3 +152,51 @@ npm run publish:pages -- --dry-run
 2. 克隆已有 `gh-pages`，保留 `.git` 与 `updates/*.zip`，清掉旧网页版文件后写入新的 `dist/`、`.nojekyll`、`updates/<zip>` 与 `updates/latest.json`。
 3. 提交并强制推送到 `gh-pages`；调用 Pages API 开启/校正来源为 `gh-pages` 根目录，并轮询 `pages/builds/latest` 直到 `built`。
 4. 打印站点地址、清单地址与更新包地址。
+
+### 7.3 在 GitHub 网页上一键发版（GitHub Actions）
+
+仓库已带 `.github/workflows/pages.yml`，流程：安装依赖 → 单元测试 → 构建 → 打包 zip 与 latest.json → `npm run publish:pages`（更新 `gh-pages` 并确认 Pages）。
+
+1. **网页 / 手机端手动**：仓库 → Actions → 左侧选「发布到 GitHub Pages」→ Run workflow（分支 `main`；可填“更新说明”，留空用默认说明）→ 点 Run workflow。约 1–2 分钟完成。
+2. **推送标签**：`git tag v1.0.2 && git push origin v1.0.2`。
+3. **本地命令行**：`GITHUB_TOKEN=… npm run publish:pages`（见 7.2）。
+
+发新版前先把 `package.json` 的 `version` 改大并提交（工作流按仓库里的版本号打包）。工作流使用仓库自带的 `GITHUB_TOKEN`，它只在这个仓库内有效、会自动过期，不需要手工配置 Secrets。
+
+### 7.4 GITHUB_TOKEN 怎么生成（给本地发布脚本 / 交给 MiniMax Code 时用）
+
+密钥库里的 `GITHUB_TOKEN` 只用于发布，**绝不要提交到仓库**。过期或更换时按下面重新生成：
+
+**方式 A：Fine-grained token（推荐，权限最小）**
+
+1. 打开 https://github.com/settings/personal-access-tokens/new （头像 → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token）。
+2. Token name 填 `photo-reader-deploy`；Resource owner 选 `gentlepirate`；Expiration 按需选 7 / 30 / 90 天。
+3. Repository access 选 **Only select repositories** → 勾选 `gentlepirate/photo-reader`。
+4. Repository permissions 里逐个添加并设为 **Read and write**：
+   - `Contents`（推送源码与 `gh-pages` 分支）— 必需
+   - `Workflows`（提交 `.github/workflows/` 下的文件）— 必需
+   - `Pages`（开启 Pages、读取构建状态）— 必需
+   - `Actions`（触发与查看工作流）— 推荐
+   - `Metadata`（显示为 Required，自动带上）— 不用改
+
+   其余权限（Issues、Discussions 等）不勾；Account permissions 留空。
+5. 点 Generate token，复制 `github_pat_…` 开头的字符串（只显示一次）。
+6. 用法二选一：贴给 MiniMax Code，由它存进加密密钥库（名字 `GITHUB_TOKEN`）；或在本机终端临时使用：`export GITHUB_TOKEN=github_pat_…` 后再运行 `npm run publish:pages`。
+
+**方式 B：Classic token（勾选项更少）**
+
+1. 打开 https://github.com/settings/tokens/new （… → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)）。
+2. Note 填 `photo-reader-deploy`，Expiration 按需。
+3. Scopes 勾 **`repo`**（最上面整项）和 **`workflow`**。
+4. Generate token，复制 `ghp_…` 开头的字符串，用法同上。
+
+**验证 token 是否有效且有权限**
+
+```bash
+curl -s -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user
+# 应返回 "login": "gentlepirate"；返回 401 说明 token 无效/已过期
+curl -s -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/gentlepirate/photo-reader
+# 应包含 "permissions": {"admin": true, "push": true, ...}；403 说明仓库范围或权限没选够
+```
+
+安全提示：token 等同于账号对该仓库的写权限。贴到对话里后会被存进加密密钥库（不写进仓库、不写进 `.git/config`）；用完后随时可以在 https://github.com/settings/personal-access-tokens （或 Tokens (classic) 页面）撤销或删除。
