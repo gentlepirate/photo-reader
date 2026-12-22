@@ -273,12 +273,13 @@ describe('synthesize（TTS）', () => {
     const call = fetchImpl.calls[0];
     expect(call.url).toBe('https://api.minimaxi.com/v1/t2a_v2');
     expect(call.body).toMatchObject({
-      model: 'speech-2.8-turbo',
+      model: 'speech-2.8-hd',
       text: '你好，世界。',
       stream: false,
       output_format: 'hex',
+      language_boost: 'Chinese',
       voice_setting: { voice_id: 'female-yujie', speed: 1.0, vol: 1.0, pitch: 0 },
-      audio_setting: { sample_rate: 32000, bitrate: 64000, format: 'mp3', channel: 1 }
+      audio_setting: { sample_rate: 44100, bitrate: 128000, format: 'mp3', channel: 1 }
     });
   });
 

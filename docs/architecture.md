@@ -36,16 +36,18 @@
 `PhotoReaderApp` 单类驱动全部界面。状态字段：`screen`（home / crop / result / history / detail / settings）、`current`（当前阅读：照片、文字、分片音频）、`detail`、`crop`、`player`、`settings`、`updateStatus`、`connectionTest`。
 
 - `go(screen)` 切换屏幕并重新渲染；`render()` → `renderScreen()` → `renderHome/renderCrop/renderResult/renderHistory/renderDetail/renderSettings`。
-- 所有按钮通过 `data-action` 委托到 `handleAction(action, target)`，共 27 个动作（`pick-camera`、`pick-gallery`、`crop-submit`、`crop-reset`、`crop-retake`、`player-toggle`、`player-speed`、`player-restart`、`retry-ocr`、`retry-tts`、`open-detail`、`detail-delete`、`detail-synth`、`detail-resynth`、`save-settings`、`test-connection`、`check-update`、`clear-history` 等）。
+- 所有按钮与控件通过 `data-action` 委托到 `handleAction(action, target)`（`pick-camera`、`pick-gallery`、`crop-submit`、`crop-resubmit`、`crop-reset`、`crop-retake`、`cycle-theme`、`player-toggle`、`player-speed`、`player-restart`、`speed-fine-down`、`speed-fine-up`、`retry-ocr`、`retry-tts`、`open-detail`、`detail-delete`、`detail-synth`、`detail-resynth`、`save-settings`、`test-connection`、`check-update`、`clear-history` 等）。
 - 每次任务用 `runToken` 与 `AbortController` 控制取消：点“重新拍摄/返回”会中断在途的识字或语音请求。
+- 页面栈与返回键：进入 crop / result / detail 时 `pushHistory`（`history.pushState`），监听 `popstate` → `handleBack`，依次关闭弹层 → 语速面板 → 裁剪回首页 → 结果回裁剪（有裁剪上下文时）→ 详情回历史 → 设置 / 历史回首页。
+- 主题：`applyTheme` 把 `settings.theme`（`system / light / dark`）写到 `<html data-theme>`；`system` 用 `matchMedia('(prefers-color-scheme: dark)')` 并监听变化；`cycle-theme` 按钮循环三态 `system → light → dark`。
 
 ### 一次完整流程
 
-1. **选图**（`handleFile`）：`loadImageFile` 解码图片 → `createSourceCanvas` 缩到最长边 ≤ 2400 → 进入裁剪屏，默认四角按 5.5% 内缩（`defaultQuad`）。
-2. **裁剪**（`CropView` + `handleCropSubmit`）：拖动角点，`isConvexQuad` 校验不自交且边长 ≥ 24px → `cropQuadToCanvas` 单应变换拉正，输出最长边限制在 2000px 内、最短不低于 900px → `canvasToJpegBlob`（0.88）与 `canvasToJpegDataUrl`（0.9，用于上传）。
-3. **识字**（`beginRecognition` → `runOcr`）：先把照片、缩略图与占位文字写入历史，再调 MiniMax-M3。成功则清洗文本、生成标题摘要、更新历史；无文字提示重拍；失败保留记录并可重试（`retry-ocr`）。
-4. **语音**（`runTts`）：`splitForTts` 按段落/句读切成每片 ≤ 1200 字 → 逐片调 `t2a_v2`，hex 解码为 MP3 Blob → 保存分片与时长到历史 → 自动朗读（受 `settings.autoRead` 控制；WebView 拦截自动播放时显示“点击播放”）。
-5. **回看**（`openDetail`）：从 IndexedDB 读完整记录，可直接重听、取消/确认删除、删掉语音后重新合成（`detail-synth` / `detail-resynth`）。
+1. **选图**（`handleFile`）：`loadImageFile` 解码图片 → `createSourceCanvas` 缩到最长边 ≤ 2400 → `detectDocumentQuad` 自动找书页 / 展板边框（找不到退回 5.5% 内缩）→ 进入裁剪屏（背景图 + 自动四角）；**同时立刻**按自动四角裁剪并进入后台识别（`beginRecognition(crop, { reveal:false })`），不等用户确认。
+2. **裁剪**（`CropView` + `handleCropSubmit` / `crop-resubmit`）：拖动角点，`isConvexQuad` 校验不自交且边长 ≥ 24px → `cropQuadToCanvas` 单应变换拉正，输出最长边限制在 2000px 内、最短不低于 900px → `canvasToJpegBlob`（0.88）与 `canvasToJpegDataUrl`（0.9）。裁剪页显示后台状态（已识别 / 合成中 / 就绪），拖动后标脏；点“重新识别”按当前边框重跑，点“重置”恢复自动边框。
+3. **识字**（`runOcr`）：先把照片、缩略图与占位文字写入历史，再按精度档位调 MiniMax-M3：`auto` 先 1400px，结果不可靠（字数过少 / ≥2 个〔?〕 /〔无文字〕）自动改 2000px 重跑；`fast` 1400px、`hd` 2000px。成功则清洗文本、生成标题摘要、更新历史并累计用量；无文字提示重拍；失败保留记录并可重试（`retry-ocr`）。
+4. **语音**（`runTts`）：`readingSegments` 把正文按句切成每句 ≤ 120 字 → 逐句调 `t2a_v2`（`speech-2.8-hd`，44.1kHz/128kbps）→ 每句返回即 `player.beginStream / appendChunk` 追加分片（带 `text` 与 `sentenceIndex`），首句到即自动朗读（受 `settings.autoRead` 控制）→ 全部完成后 `finishStream` 并 `saveAudio` 保存分片、时长与用量到历史。正文按句渲染 `span[data-sentence]`，`syncTextHighlight` 跟随 `player.activeSentenceIndex` 高亮当前句。
+5. **回看**（`openDetail`）：从 IndexedDB 读完整记录，可直接重听、逐句高亮、切换识字精度 / 模型 / 音色并重新生成、查看用量、取消/确认删除。
 
 ## 3. 模块依赖
 
@@ -55,6 +57,7 @@ main.js
  ├── ui/icons.js, ui/crop-view.js
  ├── lib/minimax.js  ← errors.js, prompts.js, text.js
  ├── lib/image.js    ← errors.js, warp.js
+ ├── lib/detect.js   ← 纯像素启发式（自动找书页边框）
  ├── lib/warp.js     ← errors.js
  ├── lib/history.js  ← errors.js
  ├── lib/player.js   ← format.js
@@ -74,12 +77,14 @@ main.js
   "apiKey": "",
   "baseUrl": "https://api.minimaxi.com",
   "ocrModel": "MiniMax-M3",
-  "ttsModel": "speech-2.8-turbo",
+  "ocrQuality": "auto",
+  "ttsModel": "speech-2.8-hd",
   "voiceId": "Chinese (Mandarin)_News_Anchor",
   "voiceVersion": 2,
   "speed": 1.0,
   "autoRead": true,
-  "updateManifestUrl": "",
+  "theme": "system",
+  "updateManifestUrl": "https://gentlepirate.github.io/photo-reader/updates/latest.json",
   "autoUpdate": true
 }
 ```
@@ -89,9 +94,9 @@ main.js
 ### 历史记录（IndexedDB，库名 `photo-reader`，版本 1）
 
 `readings` 仓库（keyPath `id`，索引 `createdAt`）字段：
-`id`、`createdAt`（毫秒时间戳）、`text`、`thumbBlob`（JPEG，最长边 360）、`charCount`、`photoWidth`、`photoHeight`、`ocrModel`、`voiceId`、`ttsModel`、`durationMs`、`audioBytes`、`hasAudio`、`title`（≤18 字）、`snippet`（≤56 字）。
+`id`、`createdAt`（毫秒时间戳）、`text`、`thumbBlob`（JPEG，最长边 360）、`charCount`、`photoWidth`、`photoHeight`、`ocrModel`、`ocrQuality`、`voiceId`、`ttsModel`、`durationMs`、`audioBytes`、`hasAudio`、`title`（≤18 字）、`snippet`（≤56 字）、`usage`（`{ ocr: { calls, tokens, ms, quality }, tts: { calls, segments, chars, ms, model, voiceId } }`）。
 
-`media` 仓库（keyPath `id`）字段：`id`、`photoBlob`（拉正后的 JPEG）、`audioChunks`（数组 `[{ blob, durationMs }]`，按朗读顺序）。
+`media` 仓库（keyPath `id`）字段：`id`、`photoBlob`（拉正后的 JPEG）、`audioChunks`（数组 `[{ blob, durationMs, text, sentenceIndex }]`，按朗读顺序；句级分片可逐句高亮与定位）。
 
 - 列表页只读 `readings`，避免把大图与大音频全部载入内存；打开详情才读 `media`。
 - 超过 `HISTORY_LIMIT = 40` 时自动删除最旧记录；写入遇到配额错误映射为 `STORAGE_FULL` 并提示先清空历史。

@@ -185,3 +185,49 @@ export function paragraphsForDisplay(text) {
       .filter(Boolean)
   );
 }
+
+
+/** 把一段文字按句末标点切成句子（保留句末标点）。 */
+export function splitSentences(text) {
+  // 先把 OCR 的“看不清”占位符保护起来，里面的 ? 不能当成句末标点。
+  const protectedText = String(text ?? '')
+    .replace(/〔\?〕|\[\?\]|〔无法辨认〕/g, '\u0001')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!protectedText) return [];
+  const matches = protectedText.match(/[^。！？!?；;…]+(?:[。！？!?；;…]+[”’」』）)》】]*)?/g) || [protectedText];
+  return matches.map((sentence) => sentence.replace(/\u0001/g, '〔?〕').trim()).filter(Boolean);
+}
+
+/**
+ * 把识别文本切成“朗读句”：每句一段，用于边合成边播放和逐句高亮。
+ * 每段同时保留用于展示的原文和用于 TTS 的清洗文本（去掉〔?〕占位符）。
+ * 超长句会按逗号等次级标点再切到 maxChars 以内。
+ *
+ * @param {string} text
+ * @param {number} [maxChars=120]
+ * @returns {{text: string, displayText: string, paragraphIndex: number, index: number}[]}
+ */
+export function readingSegments(text, maxChars = 120) {
+  const paragraphs = toParagraphs(text);
+  const segments = [];
+  paragraphs.forEach((paragraph, paragraphIndex) => {
+    const flat = paragraph.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!flat) return;
+    for (const sentence of splitSentences(flat)) {
+      const ttsBase = sentence.replace(ILLEGIBLE_RE, '').replace(/\s+/g, ' ').trim();
+      if (!ttsBase) continue;
+      const pieces = Array.from(ttsBase).length > maxChars ? splitLongParagraph(ttsBase, maxChars) : [ttsBase];
+      const displayPieces = pieces.length === 1 ? [sentence] : splitLongParagraph(sentence.replace(ILLEGIBLE_RE, ''), maxChars);
+      pieces.forEach((piece, pieceIndex) => {
+        segments.push({
+          text: piece,
+          displayText: displayPieces[pieceIndex] || piece,
+          paragraphIndex,
+          index: segments.length
+        });
+      });
+    }
+  });
+  return segments;
+}

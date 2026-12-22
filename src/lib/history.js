@@ -96,7 +96,7 @@ export class HistoryStore {
    * 保存一条新的识字记录（照片 + 文字，此时还没有语音）。
    * 如果超出条数上限，自动删除最旧的记录。
    */
-  async addReading({ id, createdAt = Date.now(), text, photoBlob, thumbBlob = null, photoWidth = 0, photoHeight = 0, ocrModel = '', title = '', snippet = '' }) {
+  async addReading({ id, createdAt = Date.now(), text, photoBlob, thumbBlob = null, photoWidth = 0, photoHeight = 0, ocrModel = '', title = '', snippet = '', usage = null }) {
     if (!id || !text || !photoBlob) {
       throw new AppError(ErrorCodes.STORAGE, '历史记录数据不完整，无法保存。');
     }
@@ -115,7 +115,8 @@ export class HistoryStore {
       audioBytes: 0,
       hasAudio: false,
       title: '',
-      snippet: ''
+      snippet: '',
+      usage: usage || null
     };
     // 标题/摘要交给调用方传入更合适，但这里也提供兜底，避免列表空白。
     const firstLine = String(text).split('\n').map((line) => line.trim()).find(Boolean) || '未命名书页';
@@ -144,7 +145,7 @@ export class HistoryStore {
     const store = tx.objectStore('readings');
     const current = await requestToPromise(store.get(id));
     if (current) {
-      const allowed = ['title', 'snippet', 'text', 'charCount'];
+      const allowed = ['title', 'snippet', 'text', 'charCount', 'usage'];
       for (const key of allowed) {
         if (patch[key] !== undefined) current[key] = patch[key];
       }
@@ -155,7 +156,7 @@ export class HistoryStore {
   }
 
   /** 保存（或覆盖）某条记录的语音分片，并更新元数据。 */
-  async saveAudio(id, chunks, { voiceId = '', ttsModel = '' } = {}) {
+  async saveAudio(id, chunks, { voiceId = '', ttsModel = '', usage = null } = {}) {
     if (!Array.isArray(chunks)) throw new AppError(ErrorCodes.STORAGE, '语音数据无效，无法保存。');
     try {
       const db = await this._open();
@@ -171,7 +172,9 @@ export class HistoryStore {
       const normalized = chunks.map((chunk) => ({
         blob: chunk.blob,
         durationMs: Number(chunk.durationMs) || 0,
-        charCount: Number(chunk.charCount) || 0
+        charCount: Number(chunk.charCount) || 0,
+        text: typeof chunk.text === 'string' ? chunk.text : '',
+        sentenceIndex: chunk.sentenceIndex != null ? Number(chunk.sentenceIndex) : null
       }));
       media.audioChunks = normalized;
       const audioBytes = normalized.reduce((sum, chunk) => sum + (chunk.blob?.size || 0), 0);
@@ -181,6 +184,7 @@ export class HistoryStore {
       reading.durationMs = durationMs;
       reading.voiceId = voiceId;
       reading.ttsModel = ttsModel;
+      if (usage) reading.usage = usage;
       mediaStore.put(media);
       readingsStore.put(reading);
       await transactionDone(tx);

@@ -52,9 +52,15 @@ export function escapeHtml(value) {
 export const MIN_PLAYBACK_SPEED = 0.1;
 export const MAX_PLAYBACK_SPEED = 5;
 export const PLAYBACK_SPEED_STEP = 0.01;
+/** 微调按钮每次调整的倍速。 */
+export const FINE_SPEED_STEP = 0.05;
+/** 对数滑块的刻度总数（0…1000），拖动时约每格 0.4%。 */
+export const SPEED_SLIDER_STEPS = 1000;
 
-/** 常用语速档位（比旧版 5 档更细，仍覆盖慢读、原速与快速浏览）。 */
-export const PLAYBACK_SPEEDS = Object.freeze([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]);
+/** 常用语速档位：比旧版 9 档更细，慢读、原速与快速浏览之间都有过渡档。 */
+export const PLAYBACK_SPEEDS = Object.freeze([
+  0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0
+]);
 
 /** 把任意输入校正到 0.1–5 之间，保留两位小数；非数字回退到 1.0。 */
 export function clampPlaybackSpeed(value) {
@@ -68,10 +74,37 @@ export function nextPlaybackSpeed(current) {
   const nearly = (a, b) => Math.abs(a - b) < 0.011;
   const index = PLAYBACK_SPEEDS.findIndex((speed) => nearly(speed, current));
   if (index === -1) {
-    // 当前是无级调速得到的非档位值：跳到比它大的最近一档，没有则回到第一档。
     return PLAYBACK_SPEEDS.find((speed) => speed > current + 0.011) ?? PLAYBACK_SPEEDS[0];
   }
   return PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.length];
+}
+
+/**
+ * 语速 → 对数滑块刻度（0…1000）。
+ * 拖动条用对数坐标：0.1× 到 1× 和 1× 到 5× 在条上占同样长度，
+ * 低速区间每一格的变化更小，方便细调。
+ */
+export function speedToSlider(speed) {
+  const value = clampPlaybackSpeed(speed);
+  const ratio = Math.log(value / MIN_PLAYBACK_SPEED) / Math.log(MAX_PLAYBACK_SPEED / MIN_PLAYBACK_SPEED);
+  return Math.round(Math.min(1, Math.max(0, ratio)) * SPEED_SLIDER_STEPS);
+}
+
+/** 对数滑块刻度 → 语速（保留两位小数）。 */
+export function sliderToSpeed(position) {
+  const number = Number(position);
+  if (!Number.isFinite(number)) return 1.0;
+  const ratio = Math.min(1, Math.max(0, number / SPEED_SLIDER_STEPS));
+  const raw = MIN_PLAYBACK_SPEED * Math.pow(MAX_PLAYBACK_SPEED / MIN_PLAYBACK_SPEED, ratio);
+  return clampPlaybackSpeed(raw);
+}
+
+/** 微调语速：在当前值上加减 step（默认 0.05×），结果仍限制在 0.1–5。 */
+export function stepSpeed(current, delta = FINE_SPEED_STEP) {
+  const base = clampPlaybackSpeed(current);
+  const deltaNumber = Number(delta);
+  if (!Number.isFinite(deltaNumber)) return base;
+  return clampPlaybackSpeed(base + deltaNumber);
 }
 
 export function formatSpeed(speed) {

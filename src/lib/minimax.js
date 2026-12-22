@@ -20,8 +20,8 @@ export const OCR_MODELS = Object.freeze([
 ]);
 
 export const TTS_MODELS = Object.freeze([
-  { id: 'speech-2.8-turbo', label: 'speech-2.8-turbo', hint: '速度快、成本低（推荐）' },
-  { id: 'speech-2.8-hd', label: 'speech-2.8-hd', hint: '音质更细腻，速度稍慢' }
+  { id: 'speech-2.8-hd', label: 'speech-2.8-hd', hint: '音质优先：更自然、更耐听（推荐）' },
+  { id: 'speech-2.8-turbo', label: 'speech-2.8-turbo', hint: '速度优先，音质略逊于 hd' }
 ]);
 
 /**
@@ -31,9 +31,12 @@ export const TTS_MODELS = Object.freeze([
  */
 export const VOICES = Object.freeze([
   { id: 'Chinese (Mandarin)_News_Anchor', label: '博物馆讲解员', hint: '端庄播音女声，字正腔圆（推荐）' },
+  { id: 'female-chengshu-jingpin', label: '成熟女声·精修', hint: '端庄知性，气息更稳，耐听' },
+  { id: 'female-yujie-jingpin', label: '知性女声·精修', hint: '沉稳自然，适合长篇讲解' },
   { id: 'female-chengshu', label: '成熟女声', hint: '端庄知性，稳重大气' },
   { id: 'Chinese (Mandarin)_Wise_Women', label: '阅历女声', hint: '从容抒情，娓娓道来' },
   { id: 'female-yujie', label: '知性女声', hint: '沉稳自然' },
+  { id: 'Chinese (Mandarin)_Gentle_Senior', label: '温柔学姐', hint: '温和清晰，亲和耐听' },
   { id: 'female-tianmei', label: '甜美女声', hint: '清晰亲切' },
   { id: 'female-shaonv', label: '清亮少女', hint: '年轻、轻快' },
   { id: 'male-qn-jingying', label: '青年男声', hint: '干净沉稳' },
@@ -43,7 +46,7 @@ export const VOICES = Object.freeze([
 ]);
 
 export const DEFAULT_OCR_MODEL = 'MiniMax-M3';
-export const DEFAULT_TTS_MODEL = 'speech-2.8-turbo';
+export const DEFAULT_TTS_MODEL = 'speech-2.8-hd';
 export const DEFAULT_VOICE_ID = 'Chinese (Mandarin)_News_Anchor';
 
 const THINKING_DISABLED = Object.freeze({ type: 'disabled' });
@@ -320,7 +323,9 @@ export function createMiniMaxClient(options = {}) {
         text: content,
         stream: false,
         voice_setting: { voice_id: voice, speed: 1.0, vol: 1.0, pitch: 0 },
-        audio_setting: { sample_rate: 32000, bitrate: 64000, format: 'mp3', channel: 1 },
+        // 44.1 kHz / 128 kbps：人声更饱满清晰；实测流式与非流式均支持该组合。
+        audio_setting: { sample_rate: 44100, bitrate: 128000, format: 'mp3', channel: 1 },
+        language_boost: 'Chinese',
         output_format: 'hex'
       },
       { signal, timeout: ttsTimeout }

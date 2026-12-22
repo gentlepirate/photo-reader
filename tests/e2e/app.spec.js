@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { speedToSlider, formatTime } from '../../src/lib/format.js';
 
 const FIXTURE_IMAGE = fileURLToPath(new URL('../fixtures/sample-page.png', import.meta.url));
 const FIXTURE_MP3 = fileURLToPath(new URL('../fixtures/sample-tts.mp3', import.meta.url));
@@ -16,7 +17,7 @@ const BASE_SETTINGS = {
   apiKey: 'sk-e2e-test-key',
   baseUrl: 'https://api.minimaxi.com',
   ocrModel: 'MiniMax-M3',
-  ttsModel: 'speech-2.8-turbo',
+  ttsModel: 'speech-2.8-hd',
   voiceId: 'Chinese (Mandarin)_News_Anchor',
   voiceVersion: 2,
   speed: 1.0,
@@ -196,14 +197,15 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     // 默认音色是端庄的博物馆讲解员（播音女声），语速滑块覆盖 0.1×–5× 并带更细的档位
     await expect(page.locator('[data-testid="setting-voice"]')).toHaveValue('Chinese (Mandarin)_News_Anchor');
     await expect(page.locator('[data-testid="setting-voice"] option:checked')).toContainText('博物馆讲解员');
-    await expect(page.locator('[data-testid="setting-speed"]')).toHaveAttribute('min', '0.1');
-    await expect(page.locator('[data-testid="setting-speed"]')).toHaveAttribute('max', '5');
+    await expect(page.locator('[data-testid="setting-speed"]')).toHaveAttribute('min', '0');
+    await expect(page.locator('[data-testid="setting-speed"]')).toHaveAttribute('max', '1000');
     await page.locator('[data-action="setting-speed-preset"][data-speed="2.5"]').click();
     await expect(page.locator('[data-testid="speed-value"]')).toHaveText('2.5×');
-    await expect(page.locator('[data-testid="setting-speed"]')).toHaveValue('2.5');
+    await expect(page.locator('[data-testid="setting-speed"]')).toHaveValue(String(speedToSlider(2.5)));
     await page.locator('[data-testid="setting-voice"]').selectOption('female-yujie');
-    await page.locator('[data-testid="setting-speed"]').fill('1.25');
+    await page.locator('[data-action="setting-speed-preset"][data-speed="1.25"]').click();
     await expect(page.locator('[data-testid="speed-value"]')).toHaveText('1.25×');
+    await expect(page.locator('[data-testid="setting-theme"]')).toHaveValue('system');
     await page.locator('[data-testid="setting-auto-read"]').uncheck();
     await page.locator('[data-testid="save-settings"]').click();
     await expect(page.locator('#toast')).toContainText('设置已保存');
@@ -290,9 +292,10 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     expect(sizeBefore).toMatch(/输出约 \d+ × \d+ 像素/);
     await expect(page.locator('[data-testid="crop-submit"]')).toBeEnabled();
 
+    // 拍完照片后，不等边框确认，后台识字请求已经发出
+    await expect.poll(() => mock.chatBodies.length, { timeout: 5000 }).toBeGreaterThanOrEqual(1);
     await page.locator('[data-testid="crop-submit"]').click();
     await expect(page.locator('[data-testid="screen-result"]')).toBeVisible();
-    await expect(page.locator('[data-testid="ocr-loading"]')).toBeVisible();
     await expect(page.locator('[data-testid="text-card"]')).toBeVisible();
 
     const paragraphs = page.locator('[data-testid="ocr-text"] p');
@@ -302,7 +305,7 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await expect(page.locator('[data-result-pill]')).toHaveText('已完成');
 
     await waitForPlayerStatus(page, 'playing');
-    await expect(page.locator('[data-testid="player-hint"]')).toHaveText('正在朗读');
+    await expect(page.locator('[data-testid="player-hint"]')).toContainText('正在朗读');
     await expect(page.locator('[data-player-total]')).not.toHaveText('0:00');
     await page.waitForTimeout(500);
     const progressBefore = await page.locator('[data-testid="player-seek"]').evaluate((el) => parseFloat(el.style.getPropertyValue('--seek-pct')));
@@ -321,16 +324,17 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     expect(userContent[0].image_url.url.length).toBeGreaterThan(10000);
     expect(mock.authHeaders.every((value) => value === 'Bearer sk-e2e-test-key')).toBe(true);
 
-    // 校验语音合成请求
-    expect(mock.ttsBodies).toHaveLength(1);
+    // 校验语音合成请求：逐句合成、44.1kHz/128kbps、默认 hd 模型
+    expect(mock.ttsBodies.length).toBeGreaterThanOrEqual(1);
     expect(mock.ttsBodies[0]).toMatchObject({
-      model: 'speech-2.8-turbo',
+      model: 'speech-2.8-hd',
       voice_setting: { voice_id: 'Chinese (Mandarin)_News_Anchor', speed: 1.0 },
-      audio_setting: { format: 'mp3', bitrate: 64000, sample_rate: 32000, channel: 1 },
+      audio_setting: { format: 'mp3', bitrate: 128000, sample_rate: 44100, channel: 1 },
       output_format: 'hex',
-      stream: false
+      stream: false,
+      language_boost: 'Chinese'
     });
-    expect(mock.ttsBodies[0].text).toContain('人体就像一座精密运转的城市');
+    expect(mock.ttsBodies.map((body) => body.text).join('')).toContain('人体就像一座精密运转的城市');
 
     // 暂停 / 拖动进度 / 前后跳 10 秒 / 无级调速与选档 / 继续 / 重听
     await page.locator('[data-testid="player-toggle"]').click();
@@ -342,25 +346,43 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await expect(page.locator('[data-player-current]')).toHaveText('0:03');
     await waitForPlayerStatus(page, 'paused');
 
-    // 前进 10 秒：越过结尾进入“朗读完毕”；后退 10 秒：回到开头并暂停
+    // 前进 10 秒 / 后退 10 秒：逐句合成后总时长约 18 秒，3 秒 +10 → 13 秒，再 -10 → 3 秒
     await page.locator('[data-testid="player-forward"]').click();
-    await waitForPlayerStatus(page, 'ended');
-    await expect(page.locator('[data-player-current]')).toHaveText('0:06');
+    await waitForPlayerStatus(page, 'paused');
+    await expect(page.locator('[data-player-current]')).toHaveText(/^0:1[23]$/);
     await page.locator('[data-testid="player-back"]').click();
     await waitForPlayerStatus(page, 'paused');
-    await expect(page.locator('[data-player-current]')).toHaveText('0:00');
+    await expect(page.locator('[data-player-current]')).toHaveText(/^0:0[23]$/);
 
-    // 语速面板：选档 1.25× → 无级拖到 3.5× → 再选回 1.25×
+    // 拖到结尾前 1 秒再前进 10 秒：进入“朗读完毕”；后退 10 秒回到结尾前 10 秒
+    const totalMs = await page.evaluate(() => window.__photoReaderApp.playerState.totalMs);
+    await page.locator('[data-testid="player-seek"]').fill(String(totalMs - 1000));
+    await expect(page.locator('[data-player-current]')).toHaveText(formatTime(totalMs - 1000));
+    await page.locator('[data-testid="player-forward"]').click();
+    await waitForPlayerStatus(page, 'ended');
+    const totalText = await page.locator('[data-player-total]').innerText();
+    await expect(page.locator('[data-player-current]')).toHaveText(totalText);
+    await page.locator('[data-testid="player-back"]').click();
+    await waitForPlayerStatus(page, 'paused');
+    await expect(page.locator('[data-player-current]')).not.toHaveText(totalText);
+
+    // 语速面板：对数滑块。选档 1.25× → 拖到 3.5× → 再选回 1.25×
     await page.locator('[data-testid="player-speed"]').click();
     await expect(page.locator('[data-testid="player-speed"]')).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('[data-speed-panel]')).toBeVisible();
     await page.locator('[data-action="player-speed-preset"][data-speed="1.25"]').click();
     await expect(page.locator('[data-testid="player-speed"]')).toHaveText('1.25×');
-    await expect(page.locator('[data-testid="player-speed-range"]')).toHaveValue('1.25');
-    await page.locator('[data-testid="player-speed-range"]').fill('3.5');
+    await expect(page.locator('[data-testid="player-speed-range"]')).toHaveValue(String(speedToSlider(1.25)));
+    await page.locator('[data-testid="player-speed-range"]').fill(String(speedToSlider(3.5)));
     await expect(page.locator('[data-testid="player-speed"]')).toHaveText('3.5×');
     expect(await page.evaluate(() => window.__photoReaderApp.player.audio.playbackRate)).toBe(3.5);
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('photo-reader.settings.v1')).speed)).toBe(3.5);
+    // 微调 +0.05× / −0.05×
+    await page.locator('[data-testid="player-speed-up"]').click();
+    await expect(page.locator('[data-testid="player-speed"]')).toHaveText('3.55×');
+    await page.locator('[data-testid="player-speed-down"]').click();
+    await page.locator('[data-testid="player-speed-down"]').click();
+    await expect(page.locator('[data-testid="player-speed"]')).toHaveText('3.45×');
     await page.locator('[data-action="player-speed-preset"][data-speed="1.25"]').click();
     await expect(page.locator('[data-testid="player-speed"]')).toHaveText('1.25×');
 
@@ -457,7 +479,7 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await expect(page.locator('[data-testid="player"]')).toHaveAttribute('data-status', 'ready');
     await expect(page.locator('[data-testid="player-hint"]')).toHaveText('点播放键开始朗读');
     await expect(page.locator('[data-testid="player-speed"]')).toHaveText('1.5×');
-    expect(mock.ttsBodies).toHaveLength(1);
+    expect(mock.ttsBodies.length).toBeGreaterThanOrEqual(1);
     await page.waitForTimeout(250);
     await expect(page.locator('[data-testid="player"]')).toHaveAttribute('data-status', 'ready');
     await page.locator('[data-testid="player-toggle"]').click();
@@ -522,7 +544,7 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await page.locator('[data-testid="retry-tts"]').click();
     await expect(page.locator('[data-testid="player"]')).toBeVisible();
     await waitForPlayerStatus(page, 'playing');
-    expect(mock.ttsBodies).toHaveLength(2);
+    expect(mock.ttsBodies.length).toBeGreaterThanOrEqual(2);
     await page.locator('[data-testid="player-toggle"]').click();
     await waitForPlayerStatus(page, 'paused');
 
@@ -530,7 +552,7 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await page.locator('[data-testid="result-back"]').click();
     await page.locator('[data-testid="tab-history"]').click();
     await expect(page.locator('[data-testid="history-card"]')).toHaveCount(1);
-    await expect(page.locator('[data-testid="history-card"]')).toContainText('3 秒');
+    await expect(page.locator('[data-testid="history-card"]')).toContainText('18 秒');
     await page.locator('[data-testid="history-play"]').click();
     await expect(page.locator('[data-testid="screen-detail"]')).toBeVisible();
     await expect(page.locator('[data-testid="detail-text"]')).toContainText('人体就像一座精密运转的城市');
@@ -613,6 +635,12 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     await submitCrop(page);
     await expect(page.locator('[data-testid="text-card"]')).toBeVisible();
     await waitForPlayerStatus(page, 'playing');
+    // 逐句合成需要一点时间，等全部句子都请求完再核对文本
+    await expect.poll(() => page.evaluate(() => {
+      const app = window.__photoReaderApp;
+      const usage = app?.current?.usage?.tts;
+      return usage ? usage.calls === usage.segments : false;
+    }), { timeout: 30000 }).toBe(true);
     expect(mock.ttsBodies.length).toBeGreaterThanOrEqual(3);
     for (const body of mock.ttsBodies) {
       expect(Array.from(body.text).length).toBeLessThanOrEqual(1200);
@@ -623,6 +651,45 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     // 播放器加载了多段音频：总时长至少是第一段的 3 倍（元数据给出每段 3 秒）
     await expect(page.locator('[data-player-total]')).not.toHaveText('0:00');
     expect(errors).toEqual([]);
+  });
+
+  test('主题：跟随系统 / 浅色 / 深色三种模式可切换，深色会保存', async ({ page }) => {
+    await installMockApi(page);
+    await seedSettings(page);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/');
+    await expect(page.locator('[data-testid="screen-home"]')).toBeVisible();
+    // 默认“跟随系统”：系统深色时页面就是深色
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    // 首页快捷按钮按 跟随系统 → 浅色 → 深色 循环
+    await page.locator('[data-testid="theme-cycle"]').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await page.locator('[data-testid="theme-cycle"]').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('photo-reader.settings.v1')).theme)).toBe('dark');
+    // 设置页可以显式切回“跟随系统”
+    await page.locator('[data-testid="home-settings"]').click();
+    await expect(page.locator('[data-testid="setting-theme"]')).toHaveValue('dark');
+    await page.locator('[data-testid="setting-theme"]').selectOption('system');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  });
+
+  test('浏览器/手机返回键：先回到上一层界面，不会直接退出', async ({ page }) => {
+    await installMockApi(page);
+    await seedSettings(page);
+    await page.goto('/');
+    await expect(page.locator('[data-testid="screen-home"]')).toBeVisible();
+    await page.locator('[data-testid="tab-settings"]').click();
+    await expect(page.locator('[data-testid="screen-settings"]')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('[data-testid="screen-home"]')).toBeVisible();
+    // 从拍照裁剪页返回到首页
+    await chooseFixture(page);
+    await expect(page.locator('[data-testid="screen-crop"]')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('[data-testid="screen-home"]')).toBeVisible();
   });
 
   test('网页版更新入口：提示刷新即可，不误触发原生热更新', async ({ page }) => {

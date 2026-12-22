@@ -206,8 +206,8 @@ describe('ReadPlayer', () => {
   it('cycleSpeed 与 setSpeed 调整播放速率，范围 0.1×–5×', () => {
     player.load([{ blob: blob('a'), durationMs: 1000 }]);
     player.cycleSpeed();
-    expect(player.getState().speed).toBe(1.25);
-    expect(audio.playbackRate).toBe(1.25);
+    expect(player.getState().speed).toBe(1.1);
+    expect(audio.playbackRate).toBe(1.1);
     player.setSpeed(9);
     expect(player.getState().speed).toBe(5);
     expect(audio.playbackRate).toBe(5);

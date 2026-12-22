@@ -32,10 +32,10 @@ describe('格式化', () => {
     expect(formatSpeed(2)).toBe('2×');
   });
 
-  it('nextPlaybackSpeed 按更细的 9 档循环切换，非档位值跳到下一档', () => {
-    expect(PLAYBACK_SPEEDS).toEqual([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]);
-    expect(nextPlaybackSpeed(0.5)).toBe(0.75);
-    expect(nextPlaybackSpeed(1.0)).toBe(1.25);
+  it('nextPlaybackSpeed 按更细的 13 档循环切换，非档位值跳到下一档', () => {
+    expect(PLAYBACK_SPEEDS).toEqual([0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]);
+    expect(nextPlaybackSpeed(0.5)).toBe(0.6);
+    expect(nextPlaybackSpeed(1.0)).toBe(1.1);
     expect(nextPlaybackSpeed(1.75)).toBe(2.0);
     expect(nextPlaybackSpeed(3.0)).toBe(0.5);
     expect(nextPlaybackSpeed(1.33)).toBe(1.5);

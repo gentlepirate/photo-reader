@@ -12,7 +12,9 @@ import {
   saveSettings,
   normalizeSettings,
   hasApiKey,
-  regionIdForBaseUrl
+  regionIdForBaseUrl,
+  THEMES,
+  OCR_QUALITIES
 } from './lib/settings.js';
 import { HistoryStore, HISTORY_LIMIT } from './lib/history.js';
 import { ReadPlayer } from './lib/player.js';
@@ -25,7 +27,8 @@ import {
   makeThumbBlob
 } from './lib/image.js';
 import { defaultQuad, computeOutputSize, isConvexQuad } from './lib/warp.js';
-import { makeTitle, makeSnippet, countChars, paragraphsForDisplay } from './lib/text.js';
+import { detectDocumentQuad } from './lib/detect.js';
+import { makeTitle, makeSnippet, countChars, paragraphsForDisplay, readingSegments } from './lib/text.js';
 import {
   formatTime,
   formatDurationLong,
@@ -36,7 +39,11 @@ import {
   PLAYBACK_SPEEDS,
   MIN_PLAYBACK_SPEED,
   MAX_PLAYBACK_SPEED,
-  PLAYBACK_SPEED_STEP
+  SPEED_SLIDER_STEPS,
+  FINE_SPEED_STEP,
+  speedToSlider,
+  sliderToSpeed,
+  stepSpeed
 } from './lib/format.js';
 import { AppError, ErrorCodes, friendlyMessage, isAbortError } from './lib/errors.js';
 import { icon } from './ui/icons.js';
@@ -54,6 +61,35 @@ function paragraphsHtml(text) {
   return paragraphsForDisplay(text)
     .map((lines) => '<p>' + lines.map((line) => esc(line)).join('<br>') + '</p>')
     .join('');
+}
+
+/** 渲染可按句高亮的正文：每句一个 span，data-sentence 与朗读分片一一对应。 */
+function readingHtml(text) {
+  const segments = readingSegments(text);
+  if (segments.length === 0) return paragraphsHtml(text);
+  let html = '';
+  let currentParagraph = -1;
+  for (const segment of segments) {
+    if (segment.paragraphIndex !== currentParagraph) {
+      if (currentParagraph !== -1) html += '</p>';
+      html += '<p>';
+      currentParagraph = segment.paragraphIndex;
+    } else {
+      html += ' ';
+    }
+    html += '<span class="sentence" data-sentence="' + segment.index + '">' + esc(segment.displayText) + '</span>';
+  }
+  if (currentParagraph !== -1) html += '</p>';
+  return html;
+}
+
+const OCR_IMAGE_SIDES = Object.freeze({ fast: 1400, hd: 2000 });
+
+function ocrLooksUnreliable(text) {
+  const value = String(text ?? '');
+  if (countChars(value) < 12) return true;
+  const uncertain = (value.match(/〔\?〕|\[\?\]|〔无法辨认〕/g) || []).length;
+  return uncertain >= 2;
 }
 
 function safeLocalStorage() {
@@ -99,6 +135,11 @@ class PhotoReaderApp {
     this.speedPanelOpen = false;
     this.seeking = false;
     this.speedDragging = false;
+    this.cropDirty = false;
+    this.pendingAutoplay = false;
+
+    this.applyTheme();
+    this.bindThemeMedia();
 
     this.updater = new UpdateService({
       isNative: this.isNative,
@@ -123,6 +164,7 @@ class PhotoReaderApp {
   }
 
   bindGlobalEvents() {
+    window.addEventListener('popstate', () => this.handleBack());
     this.view.addEventListener('click', (event) => {
       const target = event.target.closest('[data-action]');
       if (!target || target.disabled) return;
@@ -163,7 +205,7 @@ class PhotoReaderApp {
         await this.go('home');
         break;
       case 'crop-reset':
-        this.cropView?.reset();
+        this.cropView?.reset(this.crop?.autoQuad);
         break;
       case 'crop-retake':
         this.leaveCrop();
@@ -173,10 +215,46 @@ class PhotoReaderApp {
       case 'crop-submit':
         await this.handleCropSubmit();
         break;
+      case 'crop-resubmit':
+        await this.handleCropResubmit();
+        break;
+      case 'crop-quality': {
+        const quality = target.dataset.quality;
+        this.persistSettings({ ocrQuality: quality });
+        if (this.current) await this.handleCropResubmit();
+        break;
+      }
       case 'result-back':
       case 'result-again':
         await this.go('home');
         break;
+      case 'result-tts-model': {
+        const model = target.dataset.model;
+        if (!TTS_MODELS.some((item) => item.id === model) || model === this.settings.ttsModel) break;
+        this.persistSettings({ ttsModel: model });
+        await this.retryTts();
+        break;
+      }
+      case 'result-resynth':
+        await this.retryTts();
+        break;
+      case 'ocr-quality': {
+        const quality = target.dataset.quality;
+        if (!OCR_QUALITIES.some((item) => item.id === quality) || quality === this.settings.ocrQuality) break;
+        this.persistSettings({ ocrQuality: quality });
+        await this.retryOcr();
+        break;
+      }
+      case 'cycle-theme': {
+        const order = ['system', 'light', 'dark'];
+        const index = order.indexOf(this.settings.theme);
+        const next = order[(index + 1) % order.length];
+        this.persistSettings({ theme: next });
+        this.applyTheme();
+        this.showToast('外观：' + (THEMES.find((item) => item.id === next)?.label || next), { duration: 1600 });
+        if (this.screen === 'home' || this.screen === 'settings') this.render();
+        break;
+      }
       case 'retry-ocr':
         await this.retryOcr();
         break;
@@ -205,10 +283,24 @@ class PhotoReaderApp {
         this.persistSpeed(speed);
         break;
       }
+      case 'player-speed-down':
+      case 'player-speed-up': {
+        const delta = action === 'player-speed-up' ? FINE_SPEED_STEP : -FINE_SPEED_STEP;
+        const speed = stepSpeed(this.player.getState().speed, delta);
+        this.player.setSpeed(speed);
+        this.persistSpeed(speed);
+        this.showToast('语速 ' + formatSpeed(speed), { duration: 1200 });
+        break;
+      }
       case 'setting-speed-preset': {
         const speed = Number(target.dataset.speed);
-        const range = this.view.querySelector('#setting-speed');
-        if (range) range.value = String(speed);
+        this.syncSettingSpeedUI(speed);
+        break;
+      }
+      case 'setting-speed-down':
+      case 'setting-speed-up': {
+        const current = Number(this.view.querySelector('#setting-speed')?.value) || this.settings.speed;
+        const speed = stepSpeed(current, action === 'setting-speed-up' ? FINE_SPEED_STEP : -FINE_SPEED_STEP);
         this.syncSettingSpeedUI(speed);
         break;
       }
@@ -248,7 +340,104 @@ class PhotoReaderApp {
     }
   }
 
+  // ---------------------------------------------------------------- 主题
+
+  resolvedTheme() {
+    if (this.settings.theme === 'light' || this.settings.theme === 'dark') return this.settings.theme;
+    try {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  }
+
+  applyTheme() {
+    const resolved = this.resolvedTheme();
+    document.documentElement.dataset.theme = resolved;
+    document.documentElement.style.colorScheme = resolved;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0f1a16' : '#1f5c4d');
+    const scheme = document.querySelector('meta[name="color-scheme"]');
+    if (scheme) scheme.setAttribute('content', resolved);
+  }
+
+  bindThemeMedia() {
+    try {
+      this.themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+      this.themeMedia.addEventListener('change', () => {
+        if (this.settings.theme === 'system') {
+          this.applyTheme();
+          if (this.screen === 'home' || this.screen === 'settings') this.render();
+        }
+      });
+    } catch {
+      /* 忽略：不支持 matchMedia 的旧环境 */
+    }
+  }
+
+  /** 立即保存某些设置项（主题、语速、音色、模型等），无需再点“保存设置”。 */
+  persistSettings(patch) {
+    try {
+      this.settings = saveSettings({ ...this.settings, ...patch }, this.storage);
+    } catch {
+      this.showToast('设置保存失败', { type: 'error' });
+    }
+    return this.settings;
+  }
+
   // ---------------------------------------------------------------- 导航与渲染
+
+  handleBack() {
+    if (this.modalOpen) {
+      this.overlayRoot?.querySelector('[data-modal="cancel"]')?.click();
+      return;
+    }
+    if (this.speedPanelOpen) {
+      this.speedPanelOpen = false;
+      this.syncPlayerUI(this.player.getState());
+      return;
+    }
+    if (this.screen === 'crop') {
+      void this.go('home', { push: false });
+      return;
+    }
+    if (this.screen === 'result') {
+      if (this.crop) {
+        this.player.pause();
+        this.screen = 'crop';
+        this.render();
+        window.scrollTo(0, 0);
+      } else {
+        void this.go('home', { push: false });
+      }
+      return;
+    }
+    if (this.screen === 'detail') {
+      void this.go('history', { push: false });
+      return;
+    }
+    if (this.screen === 'settings' || this.screen === 'history') {
+      void this.go('home', { push: false });
+    }
+  }
+
+  /** 丢弃尚未给用户看过的后台识别结果（重新拍照 / 重新识别时），避免历史里留重复记录。 */
+  discardPendingCurrent() {
+    const current = this.current;
+    if (!current || current.revealed) return;
+    const id = current.id;
+    if (current.saved) {
+      void this.store.delete(id).catch(() => {});
+    }
+  }
+
+  pushHistory(screen) {
+    try {
+      if (history.state?.pr !== screen) history.pushState({ pr: screen }, '');
+    } catch {
+      /* 忽略 */
+    }
+  }
 
   cancelWork() {
     this.runToken += 1;
@@ -310,21 +499,26 @@ class PhotoReaderApp {
     return url;
   }
 
-  async go(screen) {
+  async go(screen, { push = true } = {}) {
+    const previous = this.screen;
     this.cancelWork();
     this.stopPlayer();
+    this.discardPendingCurrent();
     this.destroyCropView();
     this.crop = null;
     this.cropBusy = false;
+    this.cropDirty = false;
     this.current = null;
     this.detail = null;
     this.detailBusy = false;
+    this.pendingAutoplay = false;
     this.speedPanelOpen = false;
     this.seeking = false;
     this.speedDragging = false;
     if (screen === 'home' || screen === 'history') await this.loadHistoryList();
     if (screen === 'settings') await this.loadStats();
     this.screen = screen;
+    if (push && previous && previous !== screen) this.pushHistory(screen);
     this.render();
     window.scrollTo(0, 0);
   }
@@ -410,10 +604,25 @@ class PhotoReaderApp {
       }
     }
     if (this.screen === 'crop') this.mountCrop();
-    if (this.screen === 'result' || this.screen === 'detail') this.bindPlayerEvents();
+    if (this.screen === 'result' || this.screen === 'detail') {
+      this.bindPlayerEvents();
+      const voiceSelect = this.view.querySelector('#result-voice');
+      voiceSelect?.addEventListener('change', () => {
+        const voiceId = voiceSelect.value;
+        if (!VOICES.some((voice) => voice.id === voiceId) || voiceId === this.settings.voiceId) return;
+        this.persistSettings({ voiceId });
+        this.showToast('已切换音色，正在重新生成…', { duration: 1800 });
+        void this.retryTts();
+      });
+    }
     if (this.screen === 'settings') {
       const range = this.view.querySelector('#setting-speed');
       range?.addEventListener('input', () => this.syncSettingSpeedUI());
+      const themeSelect = this.view.querySelector('#setting-theme');
+      themeSelect?.addEventListener('change', () => {
+        this.persistSettings({ theme: themeSelect.value });
+        this.applyTheme();
+      });
       const keyInput = this.view.querySelector('#setting-key');
       if (keyInput) {
         // 填完自动记住 API Key：输入停顿 400ms 或失焦时立即写入本地，无需再点“保存设置”。
@@ -433,12 +642,12 @@ class PhotoReaderApp {
     }
   }
 
-  /** 同步设置页的语速滑块、数值与档位高亮。 */
+  /** 同步设置页的语速对数滑块、数值与档位高亮。 */
   syncSettingSpeedUI(speed) {
     const range = this.view.querySelector('#setting-speed');
     if (!range) return;
-    if (speed != null) range.value = String(speed);
-    const value = Number(range.value);
+    if (speed != null) range.value = String(speedToSlider(speed));
+    const value = sliderToSpeed(Number(range.value));
     const out = this.view.querySelector('#speed-value');
     if (out) out.textContent = formatSpeed(value);
     for (const chip of this.view.querySelectorAll('[data-setting-speed-chips] .speed-chip')) {
@@ -469,11 +678,11 @@ class PhotoReaderApp {
     if (speedRange) {
       speedRange.addEventListener('input', () => {
         this.speedDragging = true;
-        this.player.setSpeed(Number(speedRange.value));
+        this.player.setSpeed(sliderToSpeed(Number(speedRange.value)));
       });
       speedRange.addEventListener('change', () => {
         this.speedDragging = false;
-        const speed = Number(speedRange.value);
+        const speed = sliderToSpeed(Number(speedRange.value));
         this.player.setSpeed(speed);
         this.persistSpeed(speed);
       });
@@ -537,7 +746,10 @@ class PhotoReaderApp {
       '<section class="screen home" data-testid="screen-home">' +
       '<header class="home-top">' +
       '<div class="brand"><span class="brand-mark">' + icon('volume', 22) + '</span><div><h1>拍读</h1><p>拍下书页，听见文字</p></div></div>' +
+      '<div class="home-actions">' +
+      '<button class="icon-btn" data-action="cycle-theme" data-testid="theme-cycle" aria-label="切换主题（当前：' + esc(THEMES.find((item) => item.id === this.settings.theme)?.label || '跟随系统') + '）" title="切换主题">' + icon(this.settings.theme === 'system' ? 'monitor' : this.settings.theme === 'dark' ? 'moon' : 'sun', 21) + '</button>' +
       '<button class="icon-btn" data-action="go-settings" aria-label="打开设置" data-testid="home-settings">' + icon('settings', 22) + '</button>' +
+      '</div>' +
       '</header>' +
       keyBanner +
       '<section class="hero-card">' +
@@ -568,10 +780,13 @@ class PhotoReaderApp {
   async handleFile(file) {
     this.cancelWork();
     this.stopPlayer();
+    this.discardPendingCurrent();
     this.destroyCropView();
     this.current = null;
     this.crop = null;
     this.cropBusy = false;
+    this.cropDirty = false;
+    this.pendingAutoplay = false;
     try {
       const loaded = await loadImageFile(file);
       let source;
@@ -580,10 +795,29 @@ class PhotoReaderApp {
       } finally {
         loaded.release();
       }
-      this.crop = { sourceCanvas: source, quad: defaultQuad(source.width, source.height), valid: true, size: null };
+      let detected = null;
+      try {
+        detected = detectDocumentQuad(source);
+      } catch {
+        detected = null;
+      }
+      const quad = detected || defaultQuad(source.width, source.height);
+      this.crop = {
+        sourceCanvas: source,
+        quad,
+        autoQuad: quad.map((point) => ({ ...point })),
+        autoDetected: Boolean(detected),
+        scannedQuad: quad.map((point) => ({ ...point })),
+        valid: true,
+        size: null
+      };
       this.screen = 'crop';
+      this.pushHistory('crop');
       this.render();
       window.scrollTo(0, 0);
+      // 拍照后立刻开始识字与朗读，不等用户确认边框。
+      const cropped = cropQuadToCanvas(source, quad);
+      void this.beginRecognition(cropped, { reveal: false });
     } catch (error) {
       this.showToast(friendlyMessage(error), { type: 'error', duration: 3600 });
     }
@@ -603,24 +837,49 @@ class PhotoReaderApp {
     return { valid: valid && Boolean(size), size };
   }
 
+  cropStatusInfo() {
+    const current = this.current;
+    if (this.cropDirty) {
+      return { text: '边框已调整，点“重新识别”会按新边框重做识字和语音。', tone: 'warn' };
+    }
+    if (!current) return { text: '已自动找到边框，正在准备识别…', tone: '' };
+    if (current.stage === 'ocr') return { text: '正在后台识别文字…不用等边框确认，结果会自动送到结果页。', tone: 'working' };
+    if (current.stage === 'error') return { text: '这次识别没有成功：' + (current.error?.message || '请点重新识别'), tone: 'error' };
+    if (current.stage === 'tts') return { text: '文字已识别，正在合成语音…', tone: 'working' };
+    if (current.stage === 'tts_error') return { text: '文字已识别，语音合成失败，可查看结果后重试。', tone: 'warn' };
+    if (current.stage === 'ready') {
+      return { text: '识别和语音已就绪' + (this.playerState.status === 'playing' ? '，正在朗读…' : '，点“查看结果”开始朗读。'), tone: 'done' };
+    }
+    return { text: '', tone: '' };
+  }
+
   renderCrop() {
     const info = this.cropInfo();
     const sizeText = info.valid ? '输出约 ' + info.size.width + ' × ' + info.size.height + ' 像素' : '—';
+    const quality = this.settings.ocrQuality || 'auto';
+    const qualityChips = OCR_QUALITIES.map((item) =>
+      '<button class="speed-chip' + (item.id === quality ? ' is-active' : '') + '" type="button" data-action="crop-quality" data-quality="' + item.id + '" data-testid="crop-quality-' + item.id + '" title="' + esc(item.hint) + '">' + esc(item.label) + '</button>'
+    ).join('');
+    const status = this.cropStatusInfo();
     return (
       '<section class="screen crop" data-testid="screen-crop">' +
       '<header class="sub-header">' +
       '<button class="icon-btn" data-action="crop-cancel" aria-label="取消并返回首页" data-testid="crop-cancel">' + icon('back', 22) + '</button>' +
-      '<div class="sub-title"><h2>拉正书页</h2><p>拖动四个圆点，对准书页的四条边</p></div>' +
+      '<div class="sub-title"><h2>确认书页边框</h2><p>' + (this.crop?.autoDetected ? '已自动找到边框，正在后台识别' : '拖动四个圆点，对准书页的四条边') + '</p></div>' +
       '<button class="text-btn" data-action="crop-reset" data-testid="crop-reset">' + icon('refresh', 15) + ' 重置</button>' +
       '</header>' +
+      '<div class="crop-auto" data-crop-status data-testid="crop-status" data-tone="' + status.tone + '">' +
+      '<span class="crop-auto-dot" aria-hidden="true"></span><span data-crop-status-text>' + esc(status.text) + '</span></div>' +
       '<div class="crop-stage"><canvas id="crop-canvas" data-testid="crop-canvas" aria-label="书页裁剪区域，可拖动四角"></canvas></div>' +
       '<div class="crop-bar">' +
       '<div class="crop-info"><span id="crop-size" data-testid="crop-size">' + sizeText + '</span><span id="crop-warn" class="crop-warn" data-testid="crop-warn">' + (info.valid ? '' : '四个角交叉或太近，请调整') + '</span></div>' +
+      '<div class="crop-quality-row"><span class="crop-quality-label">识字精度</span><div class="speed-chips" role="group" aria-label="识字图片精度">' + qualityChips + '</div></div>' +
       '<div class="crop-actions">' +
-      '<button class="btn btn-ghost" data-action="crop-retake" data-testid="crop-retake">' + icon('camera', 18) + ' 重拍</button>' +
-      '<button class="btn btn-primary" id="crop-submit" data-action="crop-submit" data-testid="crop-submit"' + (info.valid ? '' : ' disabled') + '>' + icon('spark', 18) + ' 识别文字</button>' +
+      '<button class="btn btn-ghost btn-sm" data-action="crop-retake" data-testid="crop-retake">' + icon('camera', 17) + ' 重拍</button>' +
+      '<button class="btn btn-soft btn-sm" data-action="crop-resubmit" data-testid="crop-resubmit">' + icon('refresh', 17) + ' 重新识别</button>' +
+      '<button class="btn btn-primary" id="crop-submit" data-action="crop-submit" data-testid="crop-submit"' + (info.valid ? '' : ' disabled') + '>' + icon('spark', 18) + ' 查看结果</button>' +
       '</div></div>' +
-      '<p class="crop-tip">把四个圆点拖到书页的四个角，页面会自动拉正成矩形；只识别矩形内的内容。</p>' +
+      '<p class="crop-tip">识字已经在后台开始，不用等边框确认。如果自动边框不准，拖好四角后点“重新识别”即可。</p>' +
       '</section>'
     );
   }
@@ -635,10 +894,17 @@ class PhotoReaderApp {
         if (!this.crop) return;
         this.crop.quad = info.quad;
         this.crop.valid = info.valid;
+        const scanned = this.crop.scannedQuad;
+        if (scanned && scanned.length === 4) {
+          const moved = info.quad.some((point, index) => Math.hypot(point.x - scanned[index].x, point.y - scanned[index].y) > 3);
+          this.cropDirty = moved;
+        }
         this.updateCropMeta(info);
+        this.updateCropStatus();
       }
     });
     this.updateCropMeta(this.cropView.getInfo());
+    this.updateCropStatus();
   }
 
   updateCropMeta(info) {
@@ -652,6 +918,26 @@ class PhotoReaderApp {
     if (submit) submit.disabled = !info.valid || this.cropBusy;
   }
 
+  updateCropStatus() {
+    if (this.screen !== 'crop') return;
+    const status = this.cropStatusInfo();
+    const el = this.view.querySelector('[data-crop-status]');
+    if (el) {
+      el.dataset.tone = status.tone;
+      const textEl = el.querySelector('[data-crop-status-text]');
+      if (textEl) textEl.textContent = status.text;
+    }
+    const submit = this.view.querySelector('#crop-submit');
+    if (submit) {
+      submit.disabled = this.cropBusy || !this.cropInfo().valid;
+      const label = this.cropDirty || !this.current ? '按新边框识别' : '查看结果';
+      submit.innerHTML = icon('spark', 18) + ' ' + label;
+    }
+    for (const chip of this.view.querySelectorAll('[data-action="crop-quality"]')) {
+      chip.classList.toggle('is-active', chip.dataset.quality === (this.settings.ocrQuality || 'auto'));
+    }
+  }
+
   async handleCropSubmit() {
     if (!this.crop || this.cropBusy) return;
     const info = this.cropView ? this.cropView.getInfo() : this.cropInfo();
@@ -659,14 +945,35 @@ class PhotoReaderApp {
       this.showToast('四个角交叉或太近，请调整后再识别。', { type: 'error' });
       return;
     }
+    if (this.cropDirty || !this.current || this.current.stage === 'error') {
+      await this.recognizeCrop({ reveal: true });
+      return;
+    }
+    await this.openResultFromCrop();
+  }
+
+  /** “重新识别”：按当前四角重新裁剪并在后台重做识字+语音；停留在边框确认页。 */
+  async handleCropResubmit() {
+    if (!this.crop || this.cropBusy) return;
+    const info = this.cropView ? this.cropView.getInfo() : this.cropInfo();
+    if (!info.valid) {
+      this.showToast('四个角交叉或太近，请调整后再识别。', { type: 'error' });
+      return;
+    }
+    await this.recognizeCrop({ reveal: false });
+  }
+
+  async recognizeCrop({ reveal }) {
+    if (!this.crop) return;
+    const info = this.cropView ? this.cropView.getInfo() : this.cropInfo();
+    if (!info.valid) return;
     this.cropBusy = true;
     const button = this.view.querySelector('#crop-submit');
-    if (button) {
+    if (button && reveal) {
       button.disabled = true;
       button.innerHTML = '<span class="mini-spinner light"></span> 正在校正书页…';
     }
-    // 让浏览器先把“处理中”状态画出来，再执行同步的透视变换。
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     let cropped;
     try {
       cropped = cropQuadToCanvas(this.crop.sourceCanvas, info.quad);
@@ -674,14 +981,30 @@ class PhotoReaderApp {
       this.cropBusy = false;
       if (button) {
         button.disabled = false;
-        button.innerHTML = icon('spark', 18) + ' 识别文字';
+        button.innerHTML = icon('spark', 18) + ' 查看结果';
       }
       this.showToast(friendlyMessage(error), { type: 'error' });
       return;
     }
+    this.crop.scannedQuad = info.quad.map((point) => ({ ...point }));
+    this.cropDirty = false;
     this.cropBusy = false;
-    this.leaveCrop();
-    await this.beginRecognition(cropped);
+    await this.beginRecognition(cropped, { reveal });
+  }
+
+  async openResultFromCrop() {
+    if (!this.current) return;
+    this.current.revealed = true;
+    this.screen = 'result';
+    this.pushHistory('result');
+    this.render();
+    window.scrollTo(0, 0);
+    const state = this.player.getState();
+    if (this.current.stage === 'ready' && this.settings.autoRead && state.status === 'ready') {
+      await this.player.play();
+    } else if (this.current.stage === 'tts') {
+      this.pendingAutoplay = this.settings.autoRead;
+    }
   }
 
   // ---------------------------------------------------------------- 识字与朗读流水线
@@ -702,10 +1025,11 @@ class PhotoReaderApp {
     });
   }
 
-  async beginRecognition(croppedCanvas) {
+  async beginRecognition(croppedCanvas, { reveal = true } = {}) {
     this.stopPlayer();
+    this.discardPendingCurrent();
+    this.pendingAutoplay = this.settings.autoRead;
     const { run, signal } = this.startRun();
-    const ocrDataUrl = canvasToJpegDataUrl(croppedCanvas, 0.9);
     const photoBlob = await canvasToJpegBlob(croppedCanvas, 0.86);
     const thumbBlob = await makeThumbBlob(croppedCanvas);
     if (run !== this.runToken) return;
@@ -713,11 +1037,12 @@ class PhotoReaderApp {
       id: newId(),
       createdAt: Date.now(),
       stage: 'ocr',
+      cropCanvas: croppedCanvas,
+      ocrQuality: this.settings.ocrQuality,
       photoBlob,
       thumbBlob,
       photoWidth: croppedCanvas.width,
       photoHeight: croppedCanvas.height,
-      ocrDataUrl,
       text: '',
       title: '',
       snippet: '',
@@ -725,28 +1050,83 @@ class PhotoReaderApp {
       voiceId: '',
       ttsModel: '',
       saved: false,
+      revealed: reveal,
       saveWarning: '',
       error: null,
       ttsError: null,
-      ttsProgress: ''
+      ttsProgress: '',
+      usage: { ocr: null, tts: { chars: 0, calls: 0, segments: 0, ms: 0, model: '', voiceId: '' } }
     };
-    this.screen = 'result';
-    this.render();
-    window.scrollTo(0, 0);
+    if (reveal) {
+      this.screen = 'result';
+      this.pushHistory('result');
+      this.render();
+      window.scrollTo(0, 0);
+    } else {
+      this.updateCropStatus();
+    }
     await this.runOcr(run, signal);
+  }
+
+  /** 界面当前展示的是结果页就整页刷新，是裁剪页就只更新后台状态，避免把画布刷掉。 */
+  refreshScanView() {
+    if (this.screen === 'result' || this.screen === 'detail') this.render();
+    else if (this.screen === 'crop') this.updateCropStatus();
   }
 
   async runOcr(run, signal) {
     const current = this.current;
     if (!current) return;
+    const quality = current.ocrQuality || this.settings.ocrQuality || 'auto';
+    const plans = quality === 'hd' ? ['hd'] : quality === 'fast' ? ['fast'] : ['fast', 'hd'];
+    const usage = { model: this.settings.ocrModel, promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0, ms: 0, quality: '', imageSide: 0 };
+    let result = null;
+    let firstResult = null;
+    let lastError = null;
     try {
       const client = this.makeClient();
-      const result = await client.transcribe({ imageDataUrl: current.ocrDataUrl, signal });
+      for (const plan of plans) {
+        if (signal.aborted) return;
+        const startedAt = performance.now();
+        try {
+          const dataUrl = canvasToJpegDataUrl(current.cropCanvas, plan === 'hd' ? 0.9 : 0.86, OCR_IMAGE_SIDES[plan]);
+          const attempt = await client.transcribe({ imageDataUrl: dataUrl, signal });
+          usage.calls += 1;
+          usage.ms += Math.round(performance.now() - startedAt);
+          const u = attempt.usage || {};
+          usage.promptTokens += Number(u.prompt_tokens) || 0;
+          usage.completionTokens += Number(u.completion_tokens) || 0;
+          usage.totalTokens += Number(u.total_tokens) || (Number(u.prompt_tokens) || 0) + (Number(u.completion_tokens) || 0);
+          firstResult = firstResult || { ...attempt, quality: plan, side: OCR_IMAGE_SIDES[plan] };
+          const unreliable = ocrLooksUnreliable(attempt.text);
+          if (plan === 'fast' && plans.length > 1 && unreliable) {
+            // 快速档看不清：自动用高清再识别一次，以高清结果为准。
+            continue;
+          }
+          result = { ...attempt, quality: plan, side: OCR_IMAGE_SIDES[plan] };
+          break;
+        } catch (error) {
+          usage.calls += 1;
+          usage.ms += Math.round(performance.now() - startedAt);
+          if (isAbortError(error)) return;
+          lastError = error;
+          if (plan === 'fast' && plans.length > 1 && error.code === ErrorCodes.NO_TEXT) continue;
+          if (plan === 'hd' && firstResult) break;
+          throw error;
+        }
+      }
+      if (!result && firstResult) result = firstResult;
+      if (!result) throw lastError || new AppError(ErrorCodes.API, '识别服务没有返回结果，请重试。');
       if (run !== this.runToken) return;
+      usage.quality = result.quality;
+      usage.imageSide = result.side;
+      current.usage.ocr = usage;
       current.text = result.text;
       current.title = makeTitle(result.text);
       current.snippet = makeSnippet(result.text);
       current.error = null;
+      current.audioChunks = [];
+      current.usage.tts = { chars: 0, calls: 0, segments: 0, ms: 0, model: '', voiceId: '' };
       try {
         await this.store.addReading({
           id: current.id,
@@ -758,7 +1138,8 @@ class PhotoReaderApp {
           photoHeight: current.photoHeight,
           ocrModel: this.settings.ocrModel,
           title: current.title,
-          snippet: current.snippet
+          snippet: current.snippet,
+          usage: current.usage
         });
         current.saved = true;
         current.saveWarning = '';
@@ -771,64 +1152,116 @@ class PhotoReaderApp {
       current.stage = 'tts';
       current.ttsError = null;
       current.ttsProgress = '';
-      this.render();
+      this.refreshScanView();
       await this.runTts(run, signal);
     } catch (error) {
       if (run !== this.runToken || isAbortError(error)) return;
+      current.usage.ocr = usage;
       current.stage = 'error';
       current.error = { code: error.code || ErrorCodes.UNKNOWN, message: friendlyMessage(error) };
-      this.render();
+      this.refreshScanView();
     }
   }
 
   async runTts(run, signal) {
     const current = this.current;
-    if (!current) return;
-    const autoRead = this.settings.autoRead;
+    if (!current || !current.text) return;
+    const segments = readingSegments(current.text);
+    if (segments.length === 0) {
+      current.stage = 'tts_error';
+      current.ttsError = { code: ErrorCodes.NO_TEXT, message: '没有可朗读的文字。' };
+      this.refreshScanView();
+      return;
+    }
+    const model = this.settings.ttsModel;
+    const voiceId = this.settings.voiceId;
+    current.ttsError = null;
+    current.ttsProgress = '';
+    current.audioChunks = [];
+    current.voiceId = voiceId;
+    current.ttsModel = model;
+    current.usage.tts = { chars: 0, calls: 0, segments: segments.length, ms: 0, model, voiceId };
+    this.player.beginStream({ speed: this.settings.speed });
+    const startedAt = performance.now();
+    const client = this.makeClient();
+    let started = false;
     try {
-      const client = this.makeClient();
-      const result = await client.synthesizeText({
-        text: current.text,
-        signal,
-        onProgress: (done, total) => {
-          if (run !== this.runToken || total <= 1) return;
-          current.ttsProgress = '正在合成第 ' + done + ' / ' + total + ' 段语音…';
-          const el = this.view.querySelector('[data-tts-progress]');
-          if (el) el.textContent = current.ttsProgress;
+      for (let i = 0; i < segments.length; i += 1) {
+        if (run !== this.runToken) return;
+        const segment = segments[i];
+        const result = await client.synthesize({ text: segment.text, signal });
+        if (run !== this.runToken) return;
+        const chunk = {
+          blob: new Blob([result.audio], { type: 'audio/mpeg' }),
+          durationMs: result.durationMs,
+          charCount: countChars(segment.text),
+          text: segment.displayText,
+          sentenceIndex: segment.index
+        };
+        current.audioChunks.push(chunk);
+        current.usage.tts.chars += result.usageCharacters || countChars(segment.text);
+        current.usage.tts.calls += 1;
+        this.player.appendChunk(chunk);
+        if (!started) {
+          started = true;
+          current.stage = 'ready';
+          current.usage.tts.ms = Math.round(performance.now() - startedAt);
+          if (this.screen === 'result') this.render();
+          else this.updateCropStatus();
+          if (this.settings.autoRead) {
+            this.pendingAutoplay = false;
+            void this.player.play();
+          }
         }
-      });
-      if (run !== this.runToken) return;
-      current.audioChunks = result.segments.map((segment) => ({
-        blob: new Blob([segment.audio], { type: 'audio/mpeg' }),
-        durationMs: segment.durationMs,
-        charCount: segment.charCount
-      }));
-      current.voiceId = result.voiceId;
-      current.ttsModel = result.model;
-      current.ttsError = null;
+        current.ttsProgress = '正在合成第 ' + (i + 1) + ' / ' + segments.length + ' 句…';
+        this.updateTtsProgressUI();
+        this.updateUsageUI();
+      }
+      this.player.finishStream();
       current.ttsProgress = '';
+      current.usage.tts.ms = Math.round(performance.now() - startedAt);
+      this.updateTtsProgressUI();
+      this.updateUsageUI();
       if (current.saved) {
         try {
           await this.store.saveAudio(current.id, current.audioChunks, {
-            voiceId: result.voiceId,
-            ttsModel: result.model
+            voiceId,
+            ttsModel: model,
+            usage: current.usage
           });
+          this.updateReadingUsage(current.id, current.usage);
         } catch (error) {
           current.saveWarning = '语音已生成，但保存到历史失败：' + friendlyMessage(error);
           this.showToast(friendlyMessage(error), { type: 'error', duration: 4200 });
         }
       }
-      if (run !== this.runToken) return;
-      current.stage = 'ready';
-      this.player.load(current.audioChunks, { speed: this.settings.speed });
-      this.render();
-      if (autoRead) await this.player.play();
     } catch (error) {
       if (run !== this.runToken || isAbortError(error)) return;
-      current.stage = 'tts_error';
+      this.player.finishStream();
       current.ttsError = { code: error.code || ErrorCodes.UNKNOWN, message: friendlyMessage(error) };
-      this.render();
+      if (started) {
+        // 已经播出了开头几句：保留已生成的语音，用户可以继续听或点重新生成。
+        current.stage = 'ready';
+        current.ttsProgress = '';
+        this.refreshScanView();
+      } else {
+        current.stage = 'tts_error';
+        this.refreshScanView();
+      }
     }
+  }
+
+  updateReadingUsage(id, usage) {
+    if (!this.store?.updateReadingMeta) return;
+    void this.store.updateReadingMeta(id, { usage }).catch(() => {});
+  }
+
+  updateTtsProgressUI() {
+    const current = this.current;
+    if (!current) return;
+    const el = this.view.querySelector('[data-tts-progress]');
+    if (el) el.textContent = current.ttsProgress || '';
+    if (this.screen === 'crop') this.updateCropStatus();
   }
 
   async retryOcr() {
@@ -836,15 +1269,20 @@ class PhotoReaderApp {
     if (!current) return;
     this.stopPlayer();
     const { run, signal } = this.startRun();
+    current.ocrQuality = this.settings.ocrQuality;
     current.stage = 'ocr';
     current.error = null;
     current.ttsError = null;
     current.saved = false;
-    this.render();
+    this.refreshScanView();
     await this.runOcr(run, signal);
   }
 
   async retryTts() {
+    if (this.screen === 'detail' && this.detail) {
+      await this.synthesizeDetail(true);
+      return;
+    }
     const current = this.current;
     if (!current || !current.text) return;
     this.stopPlayer();
@@ -852,11 +1290,75 @@ class PhotoReaderApp {
     current.stage = 'tts';
     current.ttsError = null;
     current.ttsProgress = '';
-    this.render();
+    this.refreshScanView();
     await this.runTts(run, signal);
   }
 
+  updateUsageUI() {
+    const current = this.current || this.detail;
+    const el = this.view.querySelector('#usage-card');
+    if (!el || !current) return;
+    el.innerHTML = this.usageCardInner(current.usage);
+  }
+
+  usageCardInner(usage) {
+    if (!usage) return '';
+    const ocr = usage.ocr;
+    const tts = usage.tts;
+    const rows = [];
+    if (ocr && (ocr.totalTokens || ocr.calls)) {
+      const model = ocr.model || this.settings.ocrModel;
+      const parts = [];
+      if (ocr.totalTokens) parts.push((ocr.totalTokens || 0).toLocaleString('zh-CN') + ' tokens');
+      if (ocr.promptTokens || ocr.completionTokens) parts.push('输入 ' + (ocr.promptTokens || 0).toLocaleString('zh-CN') + ' / 输出 ' + (ocr.completionTokens || 0).toLocaleString('zh-CN'));
+      if (ocr.quality) parts.push(ocr.quality === 'hd' ? '高清 ' + (ocr.imageSide || 2000) + 'px' : '快速 ' + (ocr.imageSide || 1400) + 'px');
+      if (ocr.ms) parts.push((ocr.ms / 1000).toFixed(1) + ' 秒');
+      rows.push('<li><span>识字 · ' + esc(model) + '</span><strong>' + esc(parts.join(' · ') || '已完成') + '</strong></li>');
+    }
+    if (tts && (tts.chars || tts.calls)) {
+      const parts = [];
+      parts.push((tts.chars || 0).toLocaleString('zh-CN') + ' 字');
+      parts.push((tts.calls || 0) + ' 次请求 / ' + (tts.segments || 0) + ' 句');
+      if (tts.ms) parts.push((tts.ms / 1000).toFixed(1) + ' 秒');
+      rows.push('<li><span>语音 · ' + esc(tts.model || this.settings.ttsModel) + '</span><strong>' + esc(parts.join(' · ')) + '</strong></li>');
+    }
+    if (rows.length === 0) return '<p class="usage-empty">还没有消耗记录。</p>';
+    const calls = (ocr?.calls || 0) + (tts?.calls || 0);
+    const tokens = ocr?.totalTokens || 0;
+    const chars = tts?.chars || 0;
+    const total = ['共 ' + calls + ' 次模型调用'];
+    if (tokens) total.push(tokens.toLocaleString('zh-CN') + ' tokens');
+    if (chars) total.push(chars.toLocaleString('zh-CN') + ' 字');
+    return (
+      '<div class="usage-head"><span>本次 AI 资源</span><em>按接口返回用量统计</em></div>' +
+      '<ul class="usage-list">' + rows.join('') + '</ul>' +
+      '<p class="usage-total" data-testid="usage-total">合计：' + esc(total.join(' · ')) + '</p>'
+    );
+  }
+
   // ---------------------------------------------------------------- 结果页
+
+  renderTtsControls(current, { showOcr = true } = {}) {
+    const quality = this.settings.ocrQuality || 'auto';
+    const qualityChips = OCR_QUALITIES.map((item) =>
+      '<button class="speed-chip' + (item.id === quality ? ' is-active' : '') + '" type="button" data-action="ocr-quality" data-quality="' + item.id + '" data-testid="ocr-quality-' + item.id + '" title="' + esc(item.hint) + '">' + esc(item.label) + '</button>'
+    ).join('');
+    const modelChips = TTS_MODELS.map((item) =>
+      '<button class="speed-chip' + (item.id === this.settings.ttsModel ? ' is-active' : '') + '" type="button" data-action="result-tts-model" data-model="' + esc(item.id) + '" data-testid="result-tts-model-' + esc(item.id) + '" title="' + esc(item.hint) + '">' + esc(item.id.replace('speech-2.8-', '')) + '</button>'
+    ).join('');
+    const voiceOptions = VOICES.map((voice) =>
+      '<option value="' + esc(voice.id) + '"' + (voice.id === this.settings.voiceId ? ' selected' : '') + '>' + esc(voice.label) + ' · ' + esc(voice.hint) + '</option>'
+    ).join('');
+    return (
+      '<section class="tuning-card" data-testid="tuning-card">' +
+      (showOcr ? '<div class="tuning-row"><span class="tuning-label">识字精度</span><div class="speed-chips" role="group" aria-label="识字精度">' + qualityChips + '</div></div>' : '') +
+      '<div class="tuning-row"><span class="tuning-label">朗读模型</span><div class="speed-chips" role="group" aria-label="朗读模型">' + modelChips + '</div></div>' +
+      '<label class="tuning-row tuning-voice"><span class="tuning-label">音色</span><select class="select-input" id="result-voice" data-testid="result-voice">' + voiceOptions + '</select></label>' +
+      '<button class="btn btn-soft btn-sm tuning-resynth" data-action="result-resynth" data-testid="result-resynth">' + icon('refresh', 16) + ' 用当前设置重新生成语音</button>' +
+      '<p class="tuning-note">换音色或模型会立刻重新合成；进度条、±10 秒和语速设置都会保留。</p>' +
+      '</section>'
+    );
+  }
 
   renderResult() {
     const current = this.current;
@@ -869,11 +1371,11 @@ class PhotoReaderApp {
         '<div class="state-card" data-testid="ocr-loading">' +
         '<div class="spinner" aria-hidden="true"></div>' +
         '<h3>正在识别书页上的文字…</h3>' +
-        '<p>通常需要 3–10 秒，请保持网络畅通。</p>' +
+        '<p>先发 1400px 小图，约 2 秒；看不清会自动用高清再试。请保持网络畅通。</p>' +
         '<ol class="step-list">' +
         '<li class="done">' + icon('check', 16) + ' 校正书页为矩形</li>' +
         '<li class="active"><span class="mini-spinner"></span> 识别文字</li>' +
-        '<li>合成语音并自动朗读</li>' +
+        '<li>按句合成语音并立即朗读</li>' +
         '</ol></div>';
     } else if (current.stage === 'error') {
       body = this.renderOcrError(current.error || { code: 'UNKNOWN', message: '识别失败，请重试。' });
@@ -881,9 +1383,12 @@ class PhotoReaderApp {
       body =
         '<article class="paper-card" data-testid="text-card">' +
         '<div class="paper-head"><span class="paper-label">' + icon('book', 16) + ' 识别文字</span><span>' + countChars(current.text) + ' 字</span></div>' +
-        '<div class="ocr-text" data-testid="ocr-text">' + paragraphsHtml(current.text) + '</div>' +
+        '<div class="ocr-text" data-testid="ocr-text">' + readingHtml(current.text) + '</div>' +
         '</article>' +
         this.renderPlayerCard(current) +
+        (current.ttsError && current.stage === 'ready' ? '<p class="inline-warning" data-testid="tts-partial-warning">' + icon('alert', 15) + ' 后续语音未完成：' + esc(current.ttsError.message) + '，可点“重新生成语音”。</p>' : '') +
+        this.renderTtsControls(current) +
+        '<section class="usage-card" id="usage-card" data-testid="usage-card">' + this.usageCardInner(current.usage) + '</section>' +
         (current.saveWarning ? '<p class="inline-warning" data-testid="save-warning">' + icon('alert', 15) + ' ' + esc(current.saveWarning) + '</p>' : '') +
         '<div class="result-footer"><button class="btn btn-soft" data-action="result-again" data-testid="result-again">' + icon('camera', 18) + ' 再拍一页</button></div>';
     }
@@ -938,12 +1443,17 @@ class PhotoReaderApp {
       '<button class="jump-btn" data-action="player-forward" data-testid="player-forward" aria-label="前进 10 秒"><span>10 秒</span>' + icon('skipForward', 15) + '</button>' +
       '</div>' +
       '<div class="speed-panel" data-speed-panel hidden>' +
-      '<div class="speed-panel-head"><span>无级调速</span><output data-player-speed-value>' + formatSpeed(speed) + '</output></div>' +
+      '<div class="speed-panel-head"><span>语速（对数刻度）</span><output data-player-speed-value>' + formatSpeed(speed) + '</output></div>' +
+      '<div class="speed-fine-row">' +
+      '<button class="speed-fine-btn" type="button" data-action="player-speed-down" data-testid="player-speed-down" aria-label="减慢 0.05 倍">− 0.05×</button>' +
+      '<button class="speed-fine-btn" type="button" data-action="player-speed-up" data-testid="player-speed-up" aria-label="加快 0.05 倍">+ 0.05×</button>' +
+      '</div>' +
       '<div class="speed-slider-row">' +
       '<span class="speed-bound">' + formatSpeed(MIN_PLAYBACK_SPEED) + '</span>' +
-      '<input class="range-input speed-range" type="range" min="' + MIN_PLAYBACK_SPEED + '" max="' + MAX_PLAYBACK_SPEED + '" step="' + PLAYBACK_SPEED_STEP + '" value="' + speed + '" data-player-speed-range data-testid="player-speed-range" aria-label="连续调速，0.1 倍到 5 倍" />' +
+      '<input class="range-input speed-range" type="range" min="0" max="' + SPEED_SLIDER_STEPS + '" step="1" value="' + speedToSlider(speed) + '" data-player-speed-range data-testid="player-speed-range" aria-label="对数调速，0.1 倍到 5 倍" />' +
       '<span class="speed-bound">' + formatSpeed(MAX_PLAYBACK_SPEED) + '</span>' +
       '</div>' +
+      '<div class="speed-scale"><span>0.1×</span><span>0.5×</span><span>1×</span><span>2×</span><span>5×</span></div>' +
       '<div class="speed-chips" role="group" aria-label="常用语速档位">' +
       PLAYBACK_SPEEDS.map((item) => '<button class="speed-chip" type="button" data-action="player-speed-preset" data-speed="' + item + '">' + formatSpeed(item) + '</button>').join('') +
       '</div>' +
@@ -1051,6 +1561,7 @@ class PhotoReaderApp {
     this.detail = record;
     this.detailBusy = false;
     this.screen = 'detail';
+    this.pushHistory('detail');
     this.render();
     window.scrollTo(0, 0);
     if (record.audioChunks && record.audioChunks.length > 0) {
@@ -1111,8 +1622,10 @@ class PhotoReaderApp {
       playerSection +
       '<article class="paper-card" data-testid="detail-text-card">' +
       '<div class="paper-head"><span class="paper-label">' + icon('book', 16) + ' 识别文字</span><span>' + countChars(detail.text) + ' 字</span></div>' +
-      '<div class="ocr-text" data-testid="detail-text">' + paragraphsHtml(detail.text) + '</div>' +
+      '<div class="ocr-text" data-testid="detail-text">' + readingHtml(detail.text) + '</div>' +
       '</article>' +
+      this.renderTtsControls(detail, { showOcr: false }) +
+      '<section class="usage-card" id="usage-card" data-testid="usage-card">' + this.usageCardInner(detail.usage) + '</section>' +
       '<div class="detail-actions">' +
       '<button class="btn btn-soft" data-action="detail-resynth" data-testid="detail-resynth"' + (this.detailBusy ? ' disabled' : '') + '>' + icon('refresh', 18) + (hasAudio ? ' 用当前音色重新合成' : ' 重新生成语音') + '</button>' +
       '<button class="btn btn-danger-ghost" data-action="detail-delete" data-testid="detail-delete"' + (this.detailBusy ? ' disabled' : '') + '>' + icon('trash', 18) + ' 删除记录</button>' +
@@ -1124,32 +1637,65 @@ class PhotoReaderApp {
   async synthesizeDetail(autoplay = true) {
     const detail = this.detail;
     if (!detail || this.detailBusy) return;
+    const segments = readingSegments(detail.text);
+    if (segments.length === 0) {
+      detail.error = { code: ErrorCodes.NO_TEXT, message: '没有可朗读的文字。' };
+      this.render();
+      return;
+    }
     this.stopPlayer();
     const { run, signal } = this.startRun();
+    const model = this.settings.ttsModel;
+    const voiceId = this.settings.voiceId;
     this.detailBusy = true;
     detail.error = null;
+    detail.audioChunks = [];
+    detail.usage = { ...(detail.usage || {}), tts: { chars: 0, calls: 0, segments: segments.length, ms: 0, model, voiceId } };
+    this.player.beginStream({ speed: this.settings.speed });
     this.render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    const chunks = [];
+    const startedAt = performance.now();
+    let started = false;
     try {
       const client = this.makeClient();
-      const result = await client.synthesizeText({
-        text: detail.text,
-        signal,
-        onProgress: (done, total) => {
-          if (run !== this.runToken || total <= 1) return;
-          const el = this.view.querySelector('[data-testid="detail-tts-loading"] small');
-          if (el) el.textContent = '正在合成第 ' + done + ' / ' + total + ' 段语音…';
+      for (let i = 0; i < segments.length; i += 1) {
+        if (run !== this.runToken) return;
+        const segment = segments[i];
+        const result = await client.synthesize({ text: segment.text, signal });
+        if (run !== this.runToken) return;
+        const chunk = {
+          blob: new Blob([result.audio], { type: 'audio/mpeg' }),
+          durationMs: result.durationMs,
+          charCount: countChars(segment.text),
+          text: segment.displayText,
+          sentenceIndex: segment.index
+        };
+        chunks.push(chunk);
+        detail.audioChunks = chunks;
+        detail.usage.tts.chars += result.usageCharacters || countChars(segment.text);
+        detail.usage.tts.calls += 1;
+        this.player.appendChunk(chunk);
+        if (!started) {
+          started = true;
+          this.detailBusy = false;
+          detail.voiceId = voiceId;
+          detail.ttsModel = model;
+          detail.hasAudio = true;
+          detail.durationMs = chunks.reduce((sum, item) => sum + (item.durationMs || 0), 0);
+          detail.usage.tts.ms = Math.round(performance.now() - startedAt);
+          this.render();
+          if (autoplay) void this.player.play();
         }
-      });
-      if (run !== this.runToken) return;
-      const chunks = result.segments.map((segment) => ({
-        blob: new Blob([segment.audio], { type: 'audio/mpeg' }),
-        durationMs: segment.durationMs,
-        charCount: segment.charCount
-      }));
+        const el = this.view.querySelector('[data-testid="detail-tts-loading"] small');
+        if (el) el.textContent = '正在合成第 ' + (i + 1) + ' / ' + segments.length + ' 句…';
+      }
+      this.player.finishStream();
+      detail.usage.tts.ms = Math.round(performance.now() - startedAt);
+      detail.durationMs = chunks.reduce((sum, item) => sum + (item.durationMs || 0), 0);
       let updated = null;
       try {
-        updated = await this.store.saveAudio(detail.id, chunks, { voiceId: result.voiceId, ttsModel: result.model });
+        updated = await this.store.saveAudio(detail.id, chunks, { voiceId, ttsModel: model, usage: detail.usage });
       } catch (error) {
         this.showToast(friendlyMessage(error), { type: 'error', duration: 4200 });
       }
@@ -1158,21 +1704,25 @@ class PhotoReaderApp {
         ...detail,
         ...(updated || {}),
         audioChunks: chunks,
-        voiceId: result.voiceId,
-        ttsModel: result.model,
-        durationMs: result.totalDurationMs,
+        voiceId,
+        ttsModel: model,
+        durationMs: chunks.reduce((sum, item) => sum + (item.durationMs || 0), 0),
         hasAudio: true,
+        usage: detail.usage,
         error: null
       };
       this.detailBusy = false;
-      this.player.load(chunks, { speed: this.settings.speed });
-      this.render();
+      if (this.screen === 'detail') this.render();
       this.showToast('语音已生成并保存');
-      if (autoplay) await this.player.play();
     } catch (error) {
       if (run !== this.runToken || isAbortError(error)) return;
+      this.player.finishStream();
       this.detailBusy = false;
-      if (this.detail) this.detail.error = { code: error.code || ErrorCodes.UNKNOWN, message: friendlyMessage(error) };
+      if (this.detail) {
+        this.detail.audioChunks = chunks;
+        this.detail.hasAudio = chunks.length > 0;
+        if (chunks.length === 0) this.detail.error = { code: error.code || ErrorCodes.UNKNOWN, message: friendlyMessage(error) };
+      }
       this.render();
     }
   }
@@ -1212,10 +1762,12 @@ class PhotoReaderApp {
       apiKey: get('setting-key')?.value || '',
       baseUrl,
       ocrModel: this.settings.ocrModel,
+      ocrQuality: get('setting-ocr-quality')?.value,
       ttsModel: get('setting-tts-model')?.value,
       voiceId: get('setting-voice')?.value,
-      speed: Number(get('setting-speed')?.value),
+      speed: sliderToSpeed(Number(get('setting-speed')?.value)),
       autoRead: get('setting-auto-read')?.checked !== false,
+      theme: get('setting-theme')?.value || this.settings.theme,
       updateManifestUrl: updateUrlRaw,
       autoUpdate: get('setting-auto-update')?.checked !== false
     });
@@ -1253,6 +1805,7 @@ class PhotoReaderApp {
       this.showToast('设置保存失败：' + friendlyMessage(error), { type: 'error' });
       return;
     }
+    this.applyTheme();
     this.showToast('设置已保存');
     const hint = this.view.querySelector('#save-hint');
     if (hint) hint.textContent = '已保存 · 下一次识字与朗读生效';
@@ -1339,6 +1892,8 @@ class PhotoReaderApp {
       (regionId === null ? '<option value="custom" selected>自定义地址（' + esc(settings.baseUrl) + '）</option>' : '');
     const voiceOptions = VOICES.map((voice) => '<option value="' + esc(voice.id) + '"' + (voice.id === settings.voiceId ? ' selected' : '') + '>' + esc(voice.label) + ' · ' + esc(voice.hint) + '</option>').join('');
     const ttsOptions = TTS_MODELS.map((model) => '<option value="' + esc(model.id) + '"' + (model.id === settings.ttsModel ? ' selected' : '') + '>' + esc(model.label) + ' · ' + esc(model.hint) + '</option>').join('');
+    const ocrQualityOptions = OCR_QUALITIES.map((item) => '<option value="' + item.id + '"' + (item.id === settings.ocrQuality ? ' selected' : '') + '>' + esc(item.label) + ' · ' + esc(item.hint) + '</option>').join('');
+    const themeOptions = THEMES.map((item) => '<option value="' + item.id + '"' + (item.id === settings.theme ? ' selected' : '') + '>' + esc(item.label) + '</option>').join('');
 
     const updateFields = this.isNative
       ? '<label class="field-label" for="setting-update-url">更新清单地址（可选）</label>' +
@@ -1364,6 +1919,9 @@ class PhotoReaderApp {
       '<select class="select-input" id="setting-region" data-testid="setting-region">' + regionOptions + '</select>' +
       '<p class="field-help">国内站账号选“国内站”，国际站账号选“国际站”。选错会提示 API Key 无效。</p>' +
       '<div class="static-row"><div><strong>识字模型</strong><small>MiniMax-M3 · 已关闭思考模式，保证只返回书页文字</small></div><span class="version-tag">已固定</span></div>' +
+      '<label class="field-label" for="setting-ocr-quality">识字图片精度</label>' +
+      '<select class="select-input" id="setting-ocr-quality" data-testid="setting-ocr-quality">' + ocrQualityOptions + '</select>' +
+      '<p class="field-help">默认“自动”：先发 1400px 小图快速识别，遇到看不清或字数异常时自动改用 2000px 高清重试。</p>' +
       '<div class="test-row">' +
       '<button class="btn btn-soft btn-sm" data-action="test-connection" data-testid="test-connection">' + icon('wifi', 16) + ' 检测连接</button>' +
       '<span class="connection-status ' + this.connectionTest.status + '" id="connection-status" data-testid="connection-status" data-status="' + this.connectionTest.status + '">' + esc(this.connectionTest.message || '保存前也可以先检测当前填写的 Key') + '</span>' +
@@ -1377,16 +1935,27 @@ class PhotoReaderApp {
       '<label class="field-label" for="setting-tts-model">语音模型</label>' +
       '<select class="select-input" id="setting-tts-model" data-testid="setting-tts-model">' + ttsOptions + '</select>' +
       '<label class="field-label" for="setting-speed">播放语速 <output id="speed-value" data-testid="speed-value">' + formatSpeed(settings.speed) + '</output></label>' +
+      '<div class="speed-fine-row">' +
+      '<button class="speed-fine-btn" type="button" data-action="setting-speed-down" data-testid="setting-speed-down">− 0.05×</button>' +
+      '<button class="speed-fine-btn" type="button" data-action="setting-speed-up" data-testid="setting-speed-up">+ 0.05×</button>' +
+      '</div>' +
       '<div class="speed-slider-row">' +
       '<span class="speed-bound">' + formatSpeed(MIN_PLAYBACK_SPEED) + '</span>' +
-      '<input class="range-input speed-range" id="setting-speed" data-testid="setting-speed" type="range" min="' + MIN_PLAYBACK_SPEED + '" max="' + MAX_PLAYBACK_SPEED + '" step="' + PLAYBACK_SPEED_STEP + '" value="' + settings.speed + '" />' +
+      '<input class="range-input speed-range" id="setting-speed" data-testid="setting-speed" type="range" min="0" max="' + SPEED_SLIDER_STEPS + '" step="1" value="' + speedToSlider(settings.speed) + '" />' +
       '<span class="speed-bound">' + formatSpeed(MAX_PLAYBACK_SPEED) + '</span>' +
       '</div>' +
-      '<div class="range-scale"><span>0.1× 慢 · 可拖动无级调速</span><span>5× 快</span></div>' +
+      '<div class="speed-scale"><span>0.1×</span><span>0.5×</span><span>1×</span><span>2×</span><span>5×</span></div>' +
       '<div class="speed-chips" data-setting-speed-chips role="group" aria-label="常用语速档位">' +
       PLAYBACK_SPEEDS.map((item) => '<button class="speed-chip' + (Math.abs(item - settings.speed) < 0.005 ? ' is-active' : '') + '" type="button" data-action="setting-speed-preset" data-speed="' + item + '">' + formatSpeed(item) + '</button>').join('') +
       '</div>' +
       '<label class="switch-row" for="setting-auto-read"><span><strong>识别后自动朗读</strong><small>关闭后先显示文字，点播放键才开始读</small></span><input type="checkbox" id="setting-auto-read" data-testid="setting-auto-read"' + (settings.autoRead ? ' checked' : '') + ' /><span class="switch" aria-hidden="true"></span></label>' +
+      '</section>' +
+
+      '<section class="settings-card">' +
+      '<div class="card-title">' + icon('sun', 19) + '<h3>外观</h3></div>' +
+      '<label class="field-label" for="setting-theme">主题</label>' +
+      '<select class="select-input" id="setting-theme" data-testid="setting-theme">' + themeOptions + '</select>' +
+      '<p class="field-help">“跟随系统”会随手机的深色 / 浅色模式自动切换；“浅色”“深色”则固定不变。首页右上角的主题按钮也能快速切换。</p>' +
       '</section>' +
 
       '<section class="settings-card" data-testid="update-section">' +
@@ -1505,6 +2074,7 @@ class PhotoReaderApp {
   onPlayerState(state) {
     this.playerState = state;
     this.syncPlayerUI(state);
+    if (this.screen === 'crop') this.updateCropStatus();
   }
 
   syncPlayerUI(state) {
@@ -1533,7 +2103,7 @@ class PhotoReaderApp {
     const speedPanel = scope.querySelector('[data-speed-panel]');
     if (speedPanel) speedPanel.hidden = !this.speedPanelOpen;
     const speedRange = scope.querySelector('[data-player-speed-range]');
-    if (speedRange && !this.speedDragging) speedRange.value = String(state.speed);
+    if (speedRange && !this.speedDragging) speedRange.value = String(speedToSlider(state.speed));
     const speedValue = scope.querySelector('[data-player-speed-value]');
     if (speedValue) speedValue.textContent = formatSpeed(state.speed);
     for (const chip of scope.querySelectorAll('.speed-chip')) {
@@ -1557,17 +2127,30 @@ class PhotoReaderApp {
     if (hint) {
       let text;
       if (state.status === 'loading') text = '正在继续朗读…';
+      else if (state.status === 'buffering') text = '正在等下一句合成…';
       else if (state.status === 'blocked') text = '浏览器阻止了自动播放，点一下播放键开始朗读';
       else if (state.status === 'error') text = state.error || '播放失败，请点重听';
-      else if (state.status === 'playing') text = '正在朗读';
+      else if (state.status === 'playing') text = state.generating ? '正在朗读 · 后续语音合成中' : '正在朗读';
       else if (state.status === 'paused') text = '已暂停';
       else if (state.status === 'ended') text = '朗读完毕，可点重听';
+      else if (state.generating) text = this.settings.autoRead ? '第一句已就绪，点播放键开始朗读' : '点播放键开始朗读';
       else if (this.settings.autoRead) text = '已准备好，点播放键开始朗读';
       else text = '点播放键开始朗读';
       hint.textContent = text;
       hint.dataset.status = state.status;
     }
     scope.dataset.status = state.status;
+    this.syncTextHighlight(state);
+  }
+
+  /** 正在朗读的句子在正文里高亮（与朗读分片一一对应）。 */
+  syncTextHighlight(state) {
+    const container = this.view.querySelector('.ocr-text');
+    if (!container) return;
+    const active = state && state.activeSentenceIndex != null ? String(state.activeSentenceIndex) : null;
+    for (const span of container.querySelectorAll('.sentence')) {
+      span.classList.toggle('is-active', active != null && span.dataset.sentence === active);
+    }
   }
 
   // ---------------------------------------------------------------- 通用 UI

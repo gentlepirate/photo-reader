@@ -28,7 +28,7 @@ npm run cap:sync          # = npm run build && npx cap sync android
 | Java | 21（Temurin 21.0.13.1+2 LTS） |
 | Capacitor | 8.7.1（`@capacitor/cli` 9.x 要求 Node ≥ 24，当前 Node 22 因此锁 8.x） |
 | `@capgo/capacitor-updater` | ^8.54.7（需匹配 Capacitor 8） |
-| versionName / versionCode | 1.0.3 / 4（1.0.0 为首次发布；1.0.2 为白屏修复排查版；1.0.3 为朗读控制升级版） |
+| versionName / versionCode | 1.1.0 / 5（1.0.0 为首次发布；1.0.2 为白屏修复排查版；1.0.3 为朗读控制升级版；1.1.0 为自动边框 + 拍后立即识别 + 逐句合成高亮 + 三主题 + 用量显示版） |
 
 ## 3. 本环境的工具链位置
 

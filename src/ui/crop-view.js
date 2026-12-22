@@ -115,8 +115,8 @@ export class CropView {
     this.emitChange();
   }
 
-  reset() {
-    this.quad = defaultQuad(this.image.width, this.image.height);
+  reset(quad) {
+    this.quad = (quad && quad.length === 4 ? quad : defaultQuad(this.image.width, this.image.height)).map((point) => ({ x: point.x, y: point.y }));
     this.dragging = -1;
     this.draw();
     this.emitChange();

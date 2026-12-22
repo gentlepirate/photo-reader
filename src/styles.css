@@ -2029,3 +2029,149 @@ body[data-screen="detail"] .view {
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================
+   拍读 1.1 新增：自动边框状态、对数调速、调音色、用量、逐句高亮
+   ============================================================ */
+.home-actions { display: flex; align-items: center; gap: 6px; }
+.crop-auto {
+  display: flex; align-items: flex-start; gap: 9px;
+  margin: 0 18px 10px; padding: 9px 12px; border-radius: 12px;
+  background: var(--accent-soft-2); color: var(--ink-soft);
+  font-size: 13px; line-height: 1.45;
+}
+.crop-auto-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; background: var(--muted); }
+.crop-auto[data-tone="working"] .crop-auto-dot { background: var(--amber); animation: pulse-dot 1.1s ease-in-out infinite; }
+.crop-auto[data-tone="done"] .crop-auto-dot { background: var(--success); }
+.crop-auto[data-tone="warn"] .crop-auto-dot { background: var(--amber); }
+.crop-auto[data-tone="error"] { background: var(--danger-soft); color: var(--danger); }
+.crop-auto[data-tone="error"] .crop-auto-dot { background: var(--danger); }
+@keyframes pulse-dot { 0%, 100% { opacity: 0.35; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
+
+.crop-quality-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.crop-quality-label { font-size: 12px; color: var(--muted); flex: none; }
+.crop-quality-row .speed-chips { margin: 0; }
+
+.speed-fine-row { display: flex; gap: 8px; margin: 2px 0 8px; }
+.speed-fine-btn {
+  flex: 1; border: 1px solid var(--line-strong); background: var(--paper);
+  color: var(--ink-soft); border-radius: 10px; padding: 7px 6px; font-size: 13px;
+  cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease;
+}
+.speed-fine-btn:active { transform: translateY(1px); }
+.speed-scale {
+  display: flex; justify-content: space-between; padding: 2px 2px 0;
+  font-size: 11px; color: var(--muted);
+}
+
+.tuning-card, .usage-card {
+  margin: 14px 0 0; padding: 14px 16px; border-radius: var(--radius-md);
+  background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-sm);
+}
+.tuning-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.tuning-row .speed-chips { margin: 0; }
+.tuning-label { font-size: 12px; color: var(--muted); flex: none; min-width: 56px; }
+.tuning-voice .select-input { flex: 1; min-width: 0; }
+.tuning-resynth { width: 100%; margin-top: 2px; }
+.tuning-note { margin: 9px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+
+.usage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.usage-head span { font-size: 14px; font-weight: 700; }
+.usage-head em { font-style: normal; font-size: 11px; color: var(--muted); }
+.usage-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.usage-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12px; line-height: 1.5; }
+.usage-list li span { color: var(--muted); flex: none; }
+.usage-list li strong { font-weight: 600; text-align: right; color: var(--ink-soft); }
+.usage-total { margin: 9px 0 0; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--ink-soft); }
+.usage-empty { margin: 0; font-size: 12px; color: var(--muted); }
+
+.ocr-text .sentence {
+  border-radius: 5px; padding: 1px 0; transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+.ocr-text .sentence.is-active {
+  background: var(--amber-soft); color: var(--ink);
+  box-shadow: 0 0 0 2px var(--amber-soft);
+}
+
+/* ---------- 深色主题 ---------- */
+html[data-theme="dark"] {
+  --bg: #0c1411;
+  --bg-soft: #111c17;
+  --paper: #17231e;
+  --paper-warm: #1b2a23;
+  --ink: #e9f0eb;
+  --ink-soft: #b9c9bf;
+  --muted: #84988c;
+  --line: rgba(233, 240, 235, 0.12);
+  --line-strong: rgba(233, 240, 235, 0.2);
+  --accent: #3f9c82;
+  --accent-strong: #2f7e68;
+  --accent-deep: #0d2a22;
+  --accent-soft: #1c3a30;
+  --accent-soft-2: #152a22;
+  --amber: #d98d3f;
+  --amber-bright: #eda85d;
+  --amber-soft: #38291a;
+  --danger: #e37d6d;
+  --danger-soft: #3a211d;
+  --success: #5fbb96;
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.26);
+  --shadow-md: 0 12px 30px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 24px 50px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+html[data-theme="dark"] { background: #08100c; }
+html[data-theme="dark"] body {
+  background:
+    radial-gradient(1100px 520px at 12% -6%, rgba(38, 86, 68, 0.42) 0%, rgba(38, 86, 68, 0) 60%),
+    radial-gradient(900px 600px at 108% 14%, rgba(28, 64, 52, 0.4) 0%, rgba(28, 64, 52, 0) 58%),
+    radial-gradient(800px 600px at 50% 108%, rgba(88, 62, 32, 0.28) 0%, rgba(88, 62, 32, 0) 65%),
+    #08100c;
+}
+html[data-theme="dark"] .tabbar { background: rgba(16, 26, 21, 0.94); border-top-color: var(--line); }
+html[data-theme="dark"] .paper-card,
+html[data-theme="dark"] .player-card,
+html[data-theme="dark"] .settings-card,
+html[data-theme="dark"] .tuning-card,
+html[data-theme="dark"] .usage-card,
+html[data-theme="dark"] .history-card,
+html[data-theme="dark"] .latest-card,
+html[data-theme="dark"] .state-card,
+html[data-theme="dark"] .feature-item,
+html[data-theme="dark"] .brand-mark { background: var(--paper); color: var(--ink); }
+html[data-theme="dark"] .paper-card { background: var(--paper-warm); }
+html[data-theme="dark"] .history-thumb,
+html[data-theme="dark"] .latest-thumb { background: var(--accent-soft); }
+html[data-theme="dark"] .text-input,
+html[data-theme="dark"] .select-input,
+html[data-theme="dark"] .key-field { background-color: #12201a; color: var(--ink); border-color: var(--line-strong); }
+html[data-theme="dark"] .select-input {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23b9c9bf' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+html[data-theme="dark"] .text-input::placeholder { color: #6f8378; }
+html[data-theme="dark"] .player-card { background: var(--paper); }
+html[data-theme="dark"] .speed-btn { background: var(--accent-soft); color: var(--ink); }
+html[data-theme="dark"] .speed-chip { background: #13211b; border-color: var(--line); color: var(--ink-soft); }
+html[data-theme="dark"] .speed-chip.is-active { background: var(--accent); border-color: var(--accent); color: #fff; }
+html[data-theme="dark"] .jump-btn { background: var(--accent-soft); color: var(--ink); }
+html[data-theme="dark"] .seek-input { background: linear-gradient(90deg, var(--accent) 0%, #4aa98c var(--seek-pct), rgba(233, 240, 235, 0.14) var(--seek-pct)); }
+html[data-theme="dark"] .result-photo { background: #0b1410; }
+html[data-theme="dark"] .result-photo img { box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+html[data-theme="dark"] .crop-stage { background: #08100c; }
+html[data-theme="dark"] .modal-card { background: var(--paper); color: var(--ink); }
+html[data-theme="dark"] .hero-card { box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45); }
+html[data-theme="dark"] .crop-bar { background: var(--paper); border-color: var(--line); }
+html[data-theme="dark"] .inline-warning, html[data-theme="dark"] .inline-error { background: var(--amber-soft); color: var(--ink-soft); }
+html[data-theme="dark"] .status-pill { background: var(--accent-soft); }
+html[data-theme="dark"] .key-banner { background: var(--amber-soft); color: var(--ink); }
+html[data-theme="dark"] .sub-header, html[data-theme="dark"] .page-head { color: var(--ink); }
+html[data-theme="dark"] .toast { background: rgba(20, 34, 28, 0.96); }
+html[data-theme="dark"] .tabbar-inner {
+  background: rgba(16, 26, 21, 0.92);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(233, 240, 235, 0.1);
+}
+html[data-theme="dark"] .tab-btn.is-active { color: var(--ink); background: var(--accent-soft); }
+html[data-theme="dark"] .icon-btn,
+html[data-theme="dark"] .icon-btn.subtle { background: rgba(23, 35, 30, 0.78); color: var(--ink); }
+html[data-theme="dark"] .player-card { background: linear-gradient(160deg, #16261f 0%, #12201a 100%); }
+html[data-theme="dark"] .ocr-text { color: var(--ink); }
+html[data-theme="dark"] .paper-card { box-shadow: var(--shadow-md), inset 0 0 0 1px rgba(233, 240, 235, 0.08); }

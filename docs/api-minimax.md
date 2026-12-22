@@ -31,7 +31,9 @@ Content-Type: application/json
 }
 ```
 
-- 图片是前端在裁剪屏用单应变换拉正后的 JPEG（base64 data URL），质量 0.9，输出最长边 ≤ 2000 px、长边下限 900 px。
+- 图片是前端用单应变换拉正后的 JPEG（base64 data URL），质量 0.9；边界由 `detect.js` 自动检测（亮度阈值找最大连通块并估算四角），面积 0.16–0.94 且矩形填充率 ≥ 0.62 才采用，否则退回整图四角。
+- 分级识字（1.1.0 起）：`ocrQuality` 默认 `auto`——先发 1400px；结果不可靠（字数过少、含 ≥2 个 〔?〕或返回〔无文字〕）时自动改用 2000px 重跑一次；`fast` 固定 1400px，`hd` 固定 2000px。实测同一张 1640×2160 书页样例：2000px 约 3.4 秒；1400px 约 1.9 秒且 193 字不掉字；1000px 会掉字（186 字）并改变排版，因此不再往更小分。流式识字（SSE）1400px 首 token 约 0.86 秒、总 1.4 秒，但当前未采用（识字在后台与边框确认并行进行，见 `docs/decisions.md` D-17）。
+- 用量统计：响应 `usage` 中的 `prompt_tokens` / `completion_tokens` / `total_tokens` 会累计到该次朗读记录，显示在结果页与详情页。
 - 成功响应：`choices[0].message.content`（字符串或内容块数组，两种形式都兼容，见 `extractContent`）。
 - 业务错误：HTTP 200 但 `base_resp.status_code ≠ 0`，例如 `2049 invalid api key`、`1002 rate limit`。
 - 实测延迟：带整页图片的请求约 3.1–7.6 秒。
@@ -71,28 +73,37 @@ Content-Type: application/json
 
 ```json
 {
-  "model": "speech-2.8-turbo",
-  "text": "<每片不超过 1200 字的朗读文本>",
+  "model": "speech-2.8-hd",
+  "text": "<单个句子，由 readingSegments 切分，通常 ≤ 120 字>",
   "stream": false,
   "voice_setting": { "voice_id": "Chinese (Mandarin)_News_Anchor", "speed": 1.0, "vol": 1.0, "pitch": 0 },
-  "audio_setting": { "sample_rate": 32000, "bitrate": 64000, "format": "mp3", "channel": 1 },
-  "output_format": "hex"
+  "audio_setting": { "sample_rate": 44100, "bitrate": 128000, "format": "mp3", "channel": 1 },
+  "output_format": "hex",
+  "language_boost": "Chinese"
 }
 ```
 
 - 成功响应：`data.audio` 为 MP3 文件的十六进制字符串（`hexToBytes` 解码为 `Uint8Array` 再包成 `Blob`）；`extra_info.audio_length`（毫秒）用作分段时长；`extra_info.usage_characters` 为计费字数。
 - 业务错误：`base_resp.status_code ≠ 0`（例如 `1004` 参数错误、`1002` 限流、余额不足）。
-- 长文本：`splitForTts` 切分为多片（默认 1200 字/片），逐片请求，任一片失败可整体重试（`retry-tts`）。
-- 语速：TTS 合成请求里 `speed` 固定 1.0，播放时由 `<audio>.playbackRate` 控制（0.1×–5× 无级调速 + 9 个常用档位），这样历史里的语音不用因语速变化重新合成。
+- 逐句合成、边合成边播（1.1.0 起）：`readingSegments` 先把朗读文本按句切分（每句 ≤ 120 字），逐句请求 `t2a_v2`；每句返回后立刻 `player.appendChunk` 追加进播放队列，首句到达即开播，后续句子在播放期间陆续到达。播放器总时长随句子到达递增；分片边界即句界，进度条可随时拖动/前后跳 10 秒，正停在的句子会高亮（`activeSentenceIndex`）。某句失败只重试失败的部分（详见 `docs/decisions.md` D-18）。
+- 语速：TTS 合成请求里 `speed` 固定 1.0，播放时由 `<audio>.playbackRate` 控制（0.1×–5×，对数刻度滑块 + −0.05×/+0.05× 微调 + 13 个常用档位 0.5×–3×），这样历史里的语音不用因语速变化重新合成。
+- 实测参数边界：44100/128000 可用；44100 + 192000 返回 `2013 invalid params: audio_setting bitrate`；32000/64000 也可用但音质偏低，1.1.0 起默认升到 44.1kHz/128kbps 并加 `language_boost: "Chinese"`。
+- 实测流式（`stream:true`）：SSE 分片返回 `data.audio`（hex），拼接后即完整 MP3；360 字首包约 0.22 秒、总耗时约 4.3 秒。**未采用**：原因是项目需要句级边界做逐句高亮与分片拖动，逐句非流式合成已能达到边播边出，且实现更简单可靠（见 D-18）。
+- 实测 `subtitle_enable:true`：返回 `data.subtitle_file` 链接，内容为 `[{text,time_begin,time_end,is_final_segment}]`，但整段文本只返回一条时间轴而非逐句，未采用。
+- 音色设计接口 `POST /v1/voice_design`（`model: "MiniMax-Voice-Design"`）：当前套餐返回 `2061 your current token plan not support model, preview_text`，无法用接口定制专属讲解员音色。
+- 结果页 / 详情页的一键切换：可切换识字精度（自动/快速/高清）、朗读模型（hd/turbo）、音色并「重新生成语音」，重新生成会清空旧分片后按新设置逐句重跑。
 
 ### 可用音色（均经真实接口逐个验证）
 
 | voice_id | 界面名称 | 说明 |
 | --- | --- | --- |
 | `Chinese (Mandarin)_News_Anchor` | 博物馆讲解员（默认） | 官方描述：专业、播音腔的中年女性新闻主播，标准普通话；端庄沉稳、字正腔圆 |
+| `female-chengshu-jingpin` | 成熟女声·精修 | 端庄知性，气息更稳，耐听 |
+| `female-yujie-jingpin` | 知性女声·精修 | 沉稳自然，适合长篇讲解 |
 | `female-chengshu` | 成熟女声 | 端庄知性，稳重大气 |
 | `Chinese (Mandarin)_Wise_Women` | 阅历女声 | 从容抒情，娓娓道来 |
 | `female-yujie` | 知性女声 | 沉稳自然 |
+| `Chinese (Mandarin)_Gentle_Senior` | 温柔学姐 | 温和清晰，亲和耐听 |
 | `female-tianmei` | 甜美女声 | 清晰亲切 |
 | `female-shaonv` | 清亮少女 | 年轻、轻快 |
 | `male-qn-jingying` | 青年男声 | 干净沉稳 |
@@ -105,7 +116,7 @@ Content-Type: application/json
 | 用途 | 选项 | 备注 |
 | --- | --- | --- |
 | 识字 | `MiniMax-M3` | 唯一选项；关闭思考模式后输出干净、速度可接受 |
-| 语音 | `speech-2.8-turbo`（默认）、`speech-2.8-hd` | turbo 快且便宜；hd 音质更细腻 |
+| 语音 | `speech-2.8-hd`（默认）、`speech-2.8-turbo` | hd 音质更自然耐听；turbo 更快、更省；可在结果页一键切换并重新生成 |
 
 **为什么不提供 MiniMax-M4 / M3.1-Flash**：实测这两个模型强制 adaptive thinking，传 `thinking:{type:"disabled"}` 会直接返回 400（requires adaptive thinking），输出里会混入思考内容且延迟变长。
 

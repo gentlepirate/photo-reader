@@ -38,6 +38,7 @@ export class ReadPlayer {
     this.speed = 1.0;
     this.blocked = false;
     this.error = null;
+    this.generating = false;
     this._opToken = 0;
     this._pendingOffsetMs = null;
     this._pendingResume = false;
@@ -114,6 +115,7 @@ export class ReadPlayer {
     let currentTimeMs = before + chunkMs;
     if (this.status === 'ended') currentTimeMs = totalMs;
     const clampedCurrent = Math.max(0, Math.min(currentTimeMs, totalMs || currentTimeMs));
+    const activeChunk = this.chunks[this.index] || null;
     return {
       status: this.status,
       blocked: this.blocked,
@@ -123,7 +125,10 @@ export class ReadPlayer {
       totalMs,
       canSeek: this.chunks.length > 0 && totalMs > 0,
       speed: this.speed,
-      error: this.error
+      error: this.error,
+      generating: this.generating,
+      activeSentenceIndex: activeChunk && activeChunk.sentenceIndex != null ? activeChunk.sentenceIndex : null,
+      activeText: activeChunk?.text || ''
     };
   }
 
@@ -168,7 +173,14 @@ export class ReadPlayer {
     this._cleanupUrls();
     this.status = 'empty';
     this._clearAudio();
-    this.chunks = chunks.map((chunk) => ({ blob: chunk.blob, durationMs: Number(chunk.durationMs) || 0 }));
+    this.generating = false;
+    this.chunks = chunks.map((chunk) => ({
+      blob: chunk.blob,
+      durationMs: Number(chunk.durationMs) || 0,
+      charCount: Number(chunk.charCount) || 0,
+      text: chunk.text || '',
+      sentenceIndex: chunk.sentenceIndex != null ? chunk.sentenceIndex : null
+    }));
     this.urls = this.chunks.map((chunk) => URL.createObjectURL(chunk.blob));
     this.durations = this.chunks.map((chunk) => (chunk.durationMs > 0 ? chunk.durationMs : 0));
     this.index = 0;
@@ -339,6 +351,12 @@ export class ReadPlayer {
 
   async _handleEnded() {
     if (!this.chunks.length) return;
+    if (this.index >= this.chunks.length - 1 && this.generating) {
+      // 下一句还在合成：停在 buffering，appendChunk 到了会自动续播。
+      this.status = 'buffering';
+      this._emit();
+      return;
+    }
     if (this.index < this.chunks.length - 1) {
       const token = ++this._opToken;
       this.index += 1;
@@ -374,9 +392,91 @@ export class ReadPlayer {
     this.setSpeed(nextPlaybackSpeed(this.speed));
   }
 
+  /** 开始“边合成边播放”：先清空播放器并标记后续还会有分片追加。 */
+  beginStream({ speed = 1.0 } = {}) {
+    this._opToken += 1;
+    this._cleanupUrls();
+    this._clearAudio();
+    this.chunks = [];
+    this.urls = [];
+    this.durations = [];
+    this.index = 0;
+    this.speed = clampPlaybackSpeed(speed);
+    this.status = 'empty';
+    this.blocked = false;
+    this.error = null;
+    this.generating = true;
+    this._pendingOffsetMs = null;
+    this._pendingResume = false;
+    this._emit();
+  }
+
+  /**
+   * 追加一句已合成的语音分片。
+   * 第一片到达后播放器进入 ready；播放到上一片末尾而下一片还没到时进入 buffering，
+   * 下一片追加后自动接着播放，不需要重新装载整段音频。
+   */
+  appendChunk(chunk) {
+    if (!chunk || !chunk.blob) return;
+    const url = URL.createObjectURL(chunk.blob);
+    this.chunks.push({
+      blob: chunk.blob,
+      durationMs: Number(chunk.durationMs) || 0,
+      charCount: Number(chunk.charCount) || 0,
+      text: chunk.text || '',
+      sentenceIndex: chunk.sentenceIndex != null ? chunk.sentenceIndex : null
+    });
+    this.urls.push(url);
+    this.durations.push(Number(chunk.durationMs) || 0);
+
+    if (this.chunks.length === 1) {
+      if (this.status === 'empty' || this.status === 'ready' || this.status === 'paused') {
+        this.status = 'ready';
+        this._setSource(0);
+        this._emit();
+      }
+      return;
+    }
+
+    if (this.status === 'buffering') {
+      const token = ++this._opToken;
+      this.index = this.chunks.length - 1;
+      this._pendingOffsetMs = null;
+      this._pendingResume = false;
+      this.status = 'loading';
+      this._setSource(this.index);
+      this._emit();
+      Promise.resolve()
+        .then(() => this.audio.play())
+        .then(() => {
+          if (token !== this._opToken) return;
+          this.status = 'playing';
+          this.blocked = false;
+          this.error = null;
+          this._emit();
+        })
+        .catch((error) => {
+          if (token !== this._opToken) return;
+          this._handlePlayFailure(error, token);
+        });
+      return;
+    }
+    this._emit();
+  }
+
+  /** 所有分片都追加完了。 */
+  finishStream() {
+    this.generating = false;
+    if (this.status === 'buffering') {
+      this.status = 'ended';
+    }
+    this._emit();
+  }
+
   /** 停止并释放音频与 Blob URL，回到空状态。 */
   stop() {
     this._opToken += 1;
+    this.generating = false;
     this.status = 'empty';
     this._clearAudio();
     this._cleanupUrls();

@@ -1,6 +1,6 @@
 # 拍读 · 拍下书页，听见文字
 
-把书页拍成照片 → 拖动四角把歪斜的书页拉正成矩形 → 识别其中的印刷文字 → 用 MiniMax 语音自动朗读 → 照片、文字、语音一并存进本机历史记录。
+把书页拍成照片 → 自动找出书页 / 展板边框并拉正 → **拍完立刻**识别印刷文字、按句合成 MiniMax 语音并边合成边朗读（朗读到哪句，哪句文字高亮）→ 照片、文字、语音一并存进本机历史记录。
 
 当前交付平台是 **安卓 APK**（Capacitor 8 封装同一套 Web 核心），同一份 `dist/` 也可以直接作为网页版 / PWA 运行。微信小程序与 iOS 暂未编写代码，但数据约定与接口层已按“可移植”设计，见 [docs/extensibility.md](docs/extensibility.md)。
 
@@ -9,9 +9,13 @@
 | 模块 | 说明 |
 | --- | --- |
 | 拍摄 / 选图 | 原生端提供“拍照”“相册”两个入口（系统相机、系统相册选择器），网页端回退到文件选择 |
-| 四角裁剪拉正 | 画布上四个角点可拖动，单应矩阵透视变换把任意凸四边形拉正成矩形；四角交叉或过近时禁止提交；支持重置、重拍 |
-| 文字识别 | MiniMax-M3 多模态，关闭思考模式（`thinking.type = disabled`），按自然段输出；看不清的字输出 〔?〕；无文字时输出 〔无文字〕 |
-| 自动朗读 | MiniMax `speech-2.8-turbo`（可选 `speech-2.8-hd`），10 个中文音色，默认“博物馆讲解员”（端庄播音女声）；播放 / 暂停 / 重听 / 拖动进度 / 前后跳 10 秒 / 0.1×–5× 无级调速 / 9 个常用档位（0.5×–3×）；超过 1200 字自动分片并顺序播放 |
+| 自动边框 + 四角裁剪 | 拍照后自动检测书页 / 展板边缘并预填四角，画布上四个角点仍可拖动微调（单应矩阵透视变换拉正成矩形）；裁剪页可“重置为自动边框”或“重新识别”；四角交叉或过近时禁止提交 |
+| 拍后立即识别 | 不等边框确认，照片选好就立刻用自动裁剪结果开始识字并合成朗读；裁剪页同时显示后台状态（已识别 / 合成中 / 就绪）与“查看结果”，拖动角点后标脏，点“重新识别”按当前边框重跑 |
+| 文字识别 | MiniMax-M3 多模态，关闭思考模式（`thinking.type = disabled`），按自然段输出；看不清的字输出 〔?〕；无文字时输出 〔无文字〕。分级精度 `auto`（默认先 1400px，结果不可靠自动换 2000px）/ `fast`（1400px）/ `hd`（2000px），可在设置页、结果页或详情页切换 |
+| 自动朗读 | MiniMax `speech-2.8-hd`（默认，44.1kHz / 128kbps，可选 `speech-2.8-turbo`），13 个中文音色，默认“博物馆讲解员”（端庄播音女声）；正文按句切分（≤120 字/句）、逐句合成并边合成边播，播放时逐句高亮当前句；播放 / 暂停 / 重听 / 拖动进度 / 前后跳 10 秒 / 0.1×–5× 无级调速（**对数刻度滑块** + `−0.05× / +0.05×` 微调）/ 13 个常用档位（0.5×–3×）；结果页与详情页可一键切换识字精度、朗读模型与音色并“重新生成语音” |
+| 用量统计 | 结果页与详情页显示本次消耗：识字 tokens / 次数 / 耗时，语音字数 / 请求数 / 耗时，以及合计的模型调用次数、tokens、朗读字数 |
+| 外观主题 | 跟随系统 / 浅色 / 深色三态，首页右上角一键循环切换，设置页可选择；即时生效并记住 |
+| 返回上一层 | 手机 / 浏览器返回键按页面栈先回上一层（弹层 → 语速面板 → 裁剪 → 结果 → 详情 → 设置 / 历史 → 首页），不会直接退出应用 |
 | 历史记录 | 存在设备本地 IndexedDB（两个仓库：`readings` 元数据与缩略图，`media` 照片与分段音频）；最多保留 40 条，超限自动淘汰最旧；支持回看、重听、重新合成语音、删除、清空 |
 | 设置 | MiniMax API Key、区域（国内站 / 国际站）、OCR 模型、TTS 模型、音色、默认语速、是否自动朗读、“检测连接”、热更新清单地址、启动自动检查开关 |
 | 热更新 | `@capgo/capacitor-updater`：应用启动时后台检查 `latest.json`，有新版本就下载并排队，下次启动生效；也支持设置页手动检查并立即应用；失败由插件自动回滚 |
@@ -37,8 +41,8 @@ photo-reader/
 │   ├── ui/crop-view.js        四角可拖拽的裁剪画布控件
 │   └── lib/                   纯逻辑库（见下）
 ├── tests/
-│   ├── unit/                  8 个 Vitest 单元测试文件（145 个用例）
-│   ├── e2e/app.spec.js        Playwright 端到端测试（15 个用例）
+│   ├── unit/                  9 个 Vitest 单元测试文件（154 个用例）
+│   ├── e2e/app.spec.js        Playwright 端到端测试（17 个用例）
 │   └── fixtures/              书页样例图、样例 TTS 音频
 ├── android/                   Capacitor 生成的安卓工程（Gradle 8.14.3，AGP 8.13.0）
 ├── dist/                      构建产物（同时是热更新 zip 的内容与安卓 assets 来源）
@@ -50,15 +54,16 @@ photo-reader/
 | 文件 | 职责 |
 | --- | --- |
 | `errors.js` | 统一错误码 `ErrorCodes`、`AppError`、`friendlyMessage`、`isAbortError` |
-| `format.js` | 时间 / 大小 / 日期格式化、HTML 转义、语速档位循环 `nextPlaybackSpeed` |
+| `format.js` | 时间 / 大小 / 日期格式化、HTML 转义、语速对数滑块映射 `speedToSlider` / `sliderToSpeed`、微调 `stepSpeed`、13 个语速档位 |
 | `prompts.js` | OCR 系统提示词、用户提示词、〔无文字〕标记、连接测试提示词 |
-| `text.js` | OCR 文本清洗（去 think 块、去代码围栏）、无文字判定、标题/摘要生成、朗读文本清理、按句读分片 `splitForTts` |
+| `text.js` | OCR 文本清洗（去 think 块、去代码围栏）、无文字判定、标题/摘要生成、朗读文本清理、按句读分片 `splitForTts`、按句切分 `splitSentences`、逐句朗读分段 `readingSegments` |
+| `detect.js` | 自动检测书页 / 展板边框：亮度阈值找最大连通块并估算四角，面积与矩形填充率不合格时返回 null |
 | `minimax.js` | MiniMax 客户端：识字 chat/completions、语音 t2a_v2、检测连接、错误映射（401/429/余额/5xx/业务码 2049、1002…）、hex 音频解码 |
 | `warp.js` | 单应矩阵求解、透视拉正 `warpRgba`（反向映射 + 双线性采样）、凸四边形判定、输出尺寸估算 |
 | `image.js` | 浏览器端图片加载、工作画布（最长边 2400）、裁剪拉正、JPEG 编码、缩略图 |
 | `settings.js` | 设置项默认值、校正、读写 localStorage（键 `photo-reader.settings.v1`） |
 | `history.js` | IndexedDB 历史记录存储 `HistoryStore`（读、写、更新元数据、保存语音、删除、清空、淘汰最旧） |
-| `player.js` | 朗读播放器 `ReadPlayer`：多段顺序播放、暂停、重听、语速、自动播放被拦截时进入 blocked 状态 |
+| `player.js` | 朗读播放器 `ReadPlayer`：分片流式追加 `beginStream / appendChunk / finishStream`、多段顺序播放、暂停、重听、语速、逐句高亮索引、自动播放被拦截时进入 blocked 状态 |
 | `updater.js` | 版本比较、清单校验 `normalizeUpdateManifest`、更新服务 `UpdateService` |
 
 ## 快速开始
@@ -76,7 +81,7 @@ npm run preview    # 预览 dist/，http://127.0.0.1:4173
 ### 测试
 
 ```bash
-npx vitest run                     # 单元测试：8 文件 145 用例
+npx vitest run                     # 单元测试：9 文件 154 用例
 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome npx playwright test
 npm run test:live                  # 真实接口冒烟（需要环境变量 MINIMAX_API_KEY）
 ```

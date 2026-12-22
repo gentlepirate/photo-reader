@@ -17,6 +17,20 @@ export const SETTINGS_STORAGE_KEY = 'photo-reader.settings.v1';
 export const VOICE_SCHEMA_VERSION = 2;
 const LEGACY_DEFAULT_VOICE_IDS = Object.freeze(['female-tianmei']);
 
+/** 外观主题：跟随系统 / 浅色 / 深色。 */
+export const THEMES = Object.freeze([
+  { id: 'system', label: '跟随系统' },
+  { id: 'light', label: '浅色' },
+  { id: 'dark', label: '深色' }
+]);
+
+/** 识字图片档位：自动（先快速，不可靠再高清）/ 快速 / 高清。 */
+export const OCR_QUALITIES = Object.freeze([
+  { id: 'auto', label: '自动', hint: '先发 1400px 快速识别，遇到看不清再自动用高清重试' },
+  { id: 'fast', label: '快速', hint: '1400px，约 2 秒，适合清楚的书页' },
+  { id: 'hd', label: '高清', hint: '2000px，约 3–4 秒，适合小字或反光页面' }
+]);
+
 /** 官方热更新清单地址（GitHub Pages 托管）；用户可在设置里改成自己的地址。 */
 export const DEFAULT_UPDATE_MANIFEST_URL = 'https://gentlepirate.github.io/photo-reader/updates/latest.json';
 
@@ -24,16 +38,18 @@ export const DEFAULT_SETTINGS = Object.freeze({
   apiKey: '',
   baseUrl: DEFAULT_BASE_URL,
   ocrModel: DEFAULT_OCR_MODEL,
+  ocrQuality: 'auto',
   ttsModel: DEFAULT_TTS_MODEL,
   voiceId: DEFAULT_VOICE_ID,
   voiceVersion: VOICE_SCHEMA_VERSION,
   speed: 1.0,
   autoRead: true,
+  theme: 'system',
   updateManifestUrl: DEFAULT_UPDATE_MANIFEST_URL,
   autoUpdate: true
 });
 
-const validModel = (value, list, fallback) => (list.some((item) => item.id === value) ? value : fallback);
+const validOption = (value, list, fallback) => (list.some((item) => item.id === value) ? value : fallback);
 
 /**
  * 校正设置对象：补齐默认值、限制取值范围、丢弃未知选项。
@@ -58,12 +74,14 @@ export function normalizeSettings(input = {}) {
   return {
     apiKey: typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '',
     baseUrl,
-    ocrModel: validModel(raw.ocrModel, OCR_MODELS, DEFAULT_OCR_MODEL),
-    ttsModel: validModel(raw.ttsModel, TTS_MODELS, DEFAULT_TTS_MODEL),
-    voiceId: validModel(rawVoiceId, VOICES, DEFAULT_VOICE_ID),
+    ocrModel: validOption(raw.ocrModel, OCR_MODELS, DEFAULT_OCR_MODEL),
+    ocrQuality: validOption(raw.ocrQuality, OCR_QUALITIES, 'auto'),
+    ttsModel: validOption(raw.ttsModel, TTS_MODELS, DEFAULT_TTS_MODEL),
+    voiceId: validOption(rawVoiceId, VOICES, DEFAULT_VOICE_ID),
     voiceVersion: VOICE_SCHEMA_VERSION,
     speed,
     autoRead: raw.autoRead !== false,
+    theme: validOption(raw.theme, THEMES, 'system'),
     updateManifestUrl: normalizeManifestUrl(raw.updateManifestUrl) || DEFAULT_UPDATE_MANIFEST_URL,
     autoUpdate: raw.autoUpdate !== false
   };

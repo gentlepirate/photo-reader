@@ -4,17 +4,18 @@
 
 ## 1. 单元测试
 
-命令：`npx vitest run`　结果：**8 个文件，145 个用例全部通过**。
+命令：`npx vitest run`　结果：**9 个文件，154 个用例全部通过**。
 
 | 文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
-| `tests/unit/format-errors.test.js` | 11 | `formatTime`、`formatDurationLong`、`formatBytes`、`formatDateTime`、`escapeHtml`、语速档位循环 `nextPlaybackSpeed`/`formatSpeed`、`AppError` 与 `friendlyMessage`、`isAbortError`、`briefDetail` 截断 |
+| `tests/unit/format-errors.test.js` | 12 | `formatTime`、`formatDurationLong`、`formatBytes`、`formatDateTime`、`escapeHtml`、语速档位循环 `nextPlaybackSpeed`/`formatSpeed`、`AppError` 与 `friendlyMessage`、`isAbortError`、`briefDetail` 截断 |
 | `tests/unit/text.test.js` | 22 | `cleanOcrText`（去 think 块、去代码围栏、空行压缩）、`isNoText` 各种变体、`countChars`、`makeTitle`（18 字截断 + 省略号）、`makeSnippet`（去〔?〕）、`prepareTtsText`、`splitForTts`（1200 字分片、不丢非空白字符、句读边界、超长无标点硬切、分段合并、替换〔?〕） |
 | `tests/unit/warp.test.js` | 13 | `solveHomography`（单位变换、平移、梯形）、`applyHomography`、`defaultQuad`、`clampPoint`、`isConvexQuad`（凸四边形/自交/反向顺序/过短边）、`computeOutputSize`（上限 2000、下限 900、无效值）、`warpRgba`（纯色、梯形中线、越界采样、输出尺寸校验） |
-| `tests/unit/settings.test.js` | 10 | 默认值、`normalizeSettings` 对非法枚举/越界语速/URL 的处理、`saveSettings`/`loadSettings` 往返、损坏 JSON 兜底、`hasApiKey`、`regionIdForBaseUrl` |
+| `tests/unit/settings.test.js` | 11 | 默认值、`normalizeSettings` 对非法枚举/越界语速/URL 的处理、`saveSettings`/`loadSettings` 往返、损坏 JSON 兜底、`hasApiKey`、`regionIdForBaseUrl` |
 | `tests/unit/minimax.test.js` | 33 | `normalizeBaseUrl`（拒绝查询参数/非 http）、`hexToBytes`、`extractProviderMessage`/`extractContent` 两种内容形式、`errorFromHttp`（401/403/429/余额/5xx/其他）、`errorFromBaseResp`（2049、1004、1002、余额、未知）、客户端 `testConnection`、`transcribe`、`synthesize`、`synthesizeText`（分片、进度回调、中止）、请求头与请求体形状（`thinking:{type:"disabled"}`、`output_format:"hex"`）、Key 缺失 `CONFIG_MISSING`、网络失败与超时映射 |
 | `tests/unit/history.test.js` | 14 | 使用 `fake-indexeddb`：`addReading` 元数据与标题/摘要兜底、`list` 按时间倒序、`get` 读 `media`、`updateReadingMeta` 白名单字段、`saveAudio` 时长与字节统计、`delete`、`clear`、超过上限自动删除最旧、配额错误映射为 `STORAGE_FULL` |
 | `tests/unit/player.test.js` | 21 | 使用假 `Audio`：`load`、`play`（状态 loading→playing）、暂停/继续、`restart`、0.1×–5× 调速与 `playbackRate` 同步、多段 `ended` 自动接下一段、`NotAllowedError` → `blocked`、`AbortError` 不置错、空列表拒绝；`seekTo` 同段跳转、跨分片跳转（暂停不自动播放、播放中继续播放）、`seekBy(±10000)` 边界、跳到末尾与从末尾重播、`ended` 后回到开头 |
+| `tests/unit/v11.test.js` | 9 | 1.1.0 新增：自动边框检测 `detectQuadFromRgba`（纯白页命中、全暗/过小/细条不误检）、`splitSentences` 与 `readingSegments`（句界切分、长句硬切、保护 〔?〕）、`readingSegments` 每句 ≤ 120 字、对数滑块 `speedToSlider`/`sliderToSpeed` 往返、1.0× 位于中点、`stepSpeed` 微调、主题与识字精度设置校正、13 档位校验 |
 | `tests/unit/updater.test.js` | 19 | `compareVersions`（1.10.0 > 1.9.0、v 前缀、beta 后缀）、`isValidManifestUrl`、`normalizeUpdateManifest`（缺字段、相对地址解析、非法协议、notes 截断）、`UpdateService`：非原生直接返回 web；未配置地址；下载成功后可 `next`/`set`；`autoCheck` 静默失败；清单拉取失败提示；`notifyAppReady` 失败不阻塞；`currentBundleVersion` 回退 |
 
 运行环境：Node 22.19.0，Vitest 5.1.2。
@@ -29,7 +30,7 @@ npm run build
 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome npx playwright test
 ```
 
-结果：**15 个用例全部通过**（约 60 秒）。配置：视口 390×844、`isMobile/hasTouch`、`--autoplay-policy=no-user-gesture-required`、`webServer` 为 `npm run preview`（127.0.0.1:4173）。测试用 `page.route` 拦截 `https://api.minimaxi.com/**` 返回可控的假响应（含 CORS 头），不消耗额度；夹具为 `tests/fixtures/sample-page.png` 与 `tests/fixtures/sample-tts.mp3`。
+结果：**17 个用例全部通过**（约 80 秒）。配置：视口 390×844、`isMobile/hasTouch`、`--autoplay-policy=no-user-gesture-required`、`webServer` 为 `npm run preview`（127.0.0.1:4173）。测试用 `page.route` 拦截 `https://api.minimaxi.com/**` 返回可控的假响应（含 CORS 头），不消耗额度；夹具为 `tests/fixtures/sample-page.png` 与 `tests/fixtures/sample-tts.mp3`。
 
 | # | 用例 | 验证点 |
 | --- | --- | --- |
@@ -131,3 +132,11 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/root/.cache/ms-playwright/chromium-1255/chrome-l
 4. **性能与长文本上限**：2500 字的分片已验证；更大篇幅（如整章几千字）未压测，注意 TTS 逐片请求的总耗时与额度消耗。
 5. **历史容量**：数据上限 40 条；写满后的淘汰、以及 IndexedDB 配额不足提示有单元测试与界面提示，但未在真机低存储场景实测。
 6. **应用内诊断日志（下一版，用户 2026-12-22 提出）**：在真机运行时记录启动各阶段、`console.error` / `error` 事件与关键操作，持久化到本地，设置页与启动失败页提供「复制诊断日志」按钮，方便用户把日志粘贴回给开发者排查；当前 1.0.2 只有启动失败时的诊断页（显示 UA 与错误），没有可复制的完整日志。
+
+### 1.1.0 升级（2026-12-24）
+
+- 单元测试 **9 文件 154 用例全部通过**（新增 `tests/unit/v11.test.js` 9 例：自动边框检测、按句切分与逐句分段、对数语速映射与微调、主题/识字精度设置、13 档位）。
+- 端到端测试 **17 用例全部通过**（约 80 秒）：在 1.0.3 基础上新增/改写——拍后立即发出识字请求（不等边框确认）、裁剪页后台状态与“重新识别”、结果页逐句高亮、对数滑块拖动与 ±0.05× 微调、结果页切换模型/音色重新生成、用量卡片合计、主题三态切换并保存、浏览器返回键逐层返回；完整链路沿用原流程断言。
+- 人工检查（Playwright 截图，390×844）：自动边框框住整页、浅色 / 深色下的首页 / 结果页 / 设置页、结果页首句高亮与用量卡片显示。
+- 真实接口实测（国内站，使用受控环境注入的 Key）：`speech-2.8-hd` 可用，44.1kHz/128kbps 可用，192kbps 报 2013；`stream:true` SSE 可用（未采用）；`voice_design` 当前套餐 2061 不支持；识字 2000px 约 3.4 秒 / 1400px 约 1.9 秒（193 字不掉字）/ 1000px 掉字。
+- 未在真机验证：手机硬件返回键的 `popstate` 行为、1.1.0 APK 安装与 WebView 实际表现。

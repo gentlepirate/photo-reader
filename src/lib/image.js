@@ -93,8 +93,27 @@ export function canvasToJpegBlob(canvas, quality = 0.88) {
   });
 }
 
-export function canvasToJpegDataUrl(canvas, quality = 0.9) {
-  return canvas.toDataURL('image/jpeg', quality);
+/** 把画布按比例缩到最长边不超过 maxSide；不放大。 */
+export function resizeCanvasLongSide(canvas, maxSide) {
+  const longSide = Math.max(canvas.width, canvas.height);
+  if (!Number.isFinite(maxSide) || maxSide <= 0 || longSide <= maxSide) return canvas;
+  const scale = maxSide / longSide;
+  const width = Math.max(1, Math.round(canvas.width * scale));
+  const height = Math.max(1, Math.round(canvas.height * scale));
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  const ctx = out.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(canvas, 0, 0, width, height);
+  return out;
+}
+
+/** JPEG data URL；可选 maxSide 用于识字时先发小图（分级识别）。 */
+export function canvasToJpegDataUrl(canvas, quality = 0.9, maxSide = 0) {
+  const target = maxSide ? resizeCanvasLongSide(canvas, maxSide) : canvas;
+  return target.toDataURL('image/jpeg', quality);
 }
 
 /** 生成历史列表用的小缩略图。 */
