@@ -28,7 +28,7 @@ npm run cap:sync          # = npm run build && npx cap sync android
 | Java | 21（Temurin 21.0.13.1+2 LTS） |
 | Capacitor | 8.7.1（`@capacitor/cli` 9.x 要求 Node ≥ 24，当前 Node 22 因此锁 8.x） |
 | `@capgo/capacitor-updater` | ^8.54.7（需匹配 Capacitor 8） |
-| versionName / versionCode | 1.0.2 / 3（1.0.0 为首次发布；1.0.2 为白屏修复排查版） |
+| versionName / versionCode | 1.0.3 / 4（1.0.0 为首次发布；1.0.2 为白屏修复排查版；1.0.3 为朗读控制升级版） |
 
 ## 3. 本环境的工具链位置
 
@@ -129,6 +129,8 @@ curl -sS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: applicatio
 ```
 
 已发布：<https://github.com/gentlepirate/photo-reader/releases/tag/apk-1.0.2>（`photo-reader-1.0.2-debug.apk`，4,761,745 字节，匿名下载已验证）。
+
+已发布：<https://github.com/gentlepirate/photo-reader/releases/tag/apk-1.0.3>（`photo-reader-1.0.3-debug.apk`，4,765,033 字节，sha256 `971b1a7d…3c86`；签名 SHA-256 `79ccbb6c…007e` 与 1.0.2 相同，可直接覆盖安装；匿名下载已验证）。
 
 ## 5. 应用图标与启动图
 
