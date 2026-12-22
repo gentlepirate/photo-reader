@@ -90,12 +90,14 @@ class PhotoReaderApp {
     this.updateStatus = { status: 'idle', message: '' };
     this.pendingUpdate = null;
     this.toastTimer = null;
+    this.keySaveTimer = null;
     this.modalOpen = false;
 
     this.updater = new UpdateService({
       isNative: this.isNative,
       getManifestUrl: () => this.settings.updateManifestUrl,
       currentVersion: APP_VERSION,
+      isPluginAvailable: () => Capacitor.isPluginAvailable('CapacitorUpdater'),
       onEvent: (event) => this.handleUpdaterEvent(event)
     });
 
@@ -104,12 +106,13 @@ class PhotoReaderApp {
   }
 
   async boot() {
+    // 先渲染首屏，再初始化更新服务：原生插件调用即便卡住也不能挡住界面。
+    await this.go('home');
     try {
       await this.updater.init({ autoCheck: this.settings.autoUpdate });
     } catch {
       /* 更新服务失败不影响主功能 */
     }
-    await this.go('home');
   }
 
   bindGlobalEvents() {
@@ -374,6 +377,22 @@ class PhotoReaderApp {
         const out = this.view.querySelector('#speed-value');
         if (out) out.textContent = formatSpeed(Number(range.value));
       });
+      const keyInput = this.view.querySelector('#setting-key');
+      if (keyInput) {
+        // 填完自动记住 API Key：输入停顿 400ms 或失焦时立即写入本地，无需再点“保存设置”。
+        keyInput.addEventListener('input', () => {
+          if (this.keySaveTimer) clearTimeout(this.keySaveTimer);
+          this.keySaveTimer = setTimeout(() => {
+            this.keySaveTimer = null;
+            this.autoSaveApiKey();
+          }, 400);
+        });
+        keyInput.addEventListener('change', () => {
+          if (this.keySaveTimer) clearTimeout(this.keySaveTimer);
+          this.keySaveTimer = null;
+          this.autoSaveApiKey();
+        });
+      }
     }
   }
 
@@ -1103,6 +1122,24 @@ class PhotoReaderApp {
     return { next, updateUrlRaw };
   }
 
+  /** 只自动保存 API Key（其余选项仍由“保存设置”统一保存），失败时给出提示。 */
+  autoSaveApiKey() {
+    if (this.screen !== 'settings') return;
+    const input = this.view.querySelector('#setting-key');
+    if (!input) return;
+    const apiKey = String(input.value || '').trim();
+    if (apiKey === this.settings.apiKey) return;
+    try {
+      this.settings = saveSettings({ ...this.settings, apiKey }, this.storage);
+    } catch (error) {
+      this.showToast('API Key 保存失败：' + friendlyMessage(error), { type: 'error' });
+      return;
+    }
+    if (this.screen !== 'settings') return;
+    const hint = this.view.querySelector('#save-hint');
+    if (hint) hint.textContent = apiKey ? 'API Key 已自动保存 · 填一次就会记住' : 'API Key 已清空';
+  }
+
   saveSettingsFromForm() {
     const { next, updateUrlRaw } = this.settingFieldSettings();
     if (updateUrlRaw && !isValidManifestUrl(updateUrlRaw)) {
@@ -1123,6 +1160,7 @@ class PhotoReaderApp {
 
   async testConnection() {
     const { next } = this.settingFieldSettings();
+    this.autoSaveApiKey();
     if (!hasApiKey(next)) {
       this.connectionTest = { status: 'error', message: '请先填写 API Key。' };
       this.refreshConnectionStatus();
@@ -1212,7 +1250,7 @@ class PhotoReaderApp {
       '<section class="screen settings" data-testid="screen-settings">' +
       '<header class="page-head"><div><p class="eyebrow">接口、朗读与本地数据</p><h2>设置</h2></div>' +
       '<button class="btn btn-primary btn-sm" data-action="save-settings" data-testid="save-settings">' + icon('check', 16) + ' 保存设置</button></header>' +
-      '<p class="save-hint" id="save-hint">修改后请点右上角“保存设置”</p>' +
+      '<p class="save-hint" id="save-hint">API Key 填完会自动记住；其他选项改后点右上角“保存设置”</p>' +
 
       '<section class="settings-card">' +
       '<div class="card-title">' + icon('key', 19) + '<h3>MiniMax 接口</h3></div>' +
@@ -1221,7 +1259,7 @@ class PhotoReaderApp {
       '<input class="text-input" id="setting-key" data-testid="setting-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴 MiniMax API Key（sk-…）" value="' + esc(settings.apiKey) + '" />' +
       '<button class="key-eye" type="button" data-action="toggle-key" aria-label="显示 API Key" data-testid="toggle-key">' + icon('eye', 20) + '</button>' +
       '</div>' +
-      '<p class="field-help">' + icon('shield', 14) + ' Key 只保存在这台设备上，不会写进安装包，也不会发给我们自己的服务器；识字与朗读请求会直接发送给 MiniMax。公用手机请勿保存 Key。</p>' +
+      '<p class="field-help">' + icon('shield', 14) + ' Key 填一次会自动保存在这台设备上，以后不用再填；不会写进安装包，也不会发给我们自己的服务器；识字与朗读请求会直接发送给 MiniMax。公用手机请勿保存 Key。</p>' +
       '<label class="field-label" for="setting-region">接口区域</label>' +
       '<select class="select-input" id="setting-region" data-testid="setting-region">' + regionOptions + '</select>' +
       '<p class="field-help">国内站账号选“国内站”，国际站账号选“国际站”。选错会提示 API Key 无效。</p>' +

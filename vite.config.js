@@ -11,7 +11,9 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
-    target: 'es2022',
+    // 降到 es2017：安卓 WebView 版本参差不齐，es2022 产物在 Chrome 94 以下会直接语法报错白屏。
+    target: 'es2017',
+    modulePreload: false,
     sourcemap: false
   },
   server: {

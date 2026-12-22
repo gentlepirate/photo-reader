@@ -222,6 +222,41 @@ test.describe('拍读 · 安卓 WebView / 网页版核心流程', () => {
     expect(errors).toEqual([]);
   });
 
+  test('设置：只填 Key 不点保存也会自动记住，刷新后不再提示', async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto('/');
+    await expect(page.locator('[data-testid="key-banner"]')).toBeVisible();
+    await page.locator('[data-testid="key-banner"]').click();
+    await page.locator('[data-testid="setting-key"]').fill('sk-auto-save-key');
+    await expect(page.locator('#save-hint')).toContainText('自动保存');
+
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('photo-reader.settings.v1')));
+    expect(saved.apiKey).toBe('sk-auto-save-key');
+
+    await page.reload();
+    await expect(page.locator('[data-testid="screen-home"]')).toBeVisible();
+    await expect(page.locator('[data-testid="key-banner"]')).toHaveCount(0);
+    await page.locator('[data-testid="home-settings"]').click();
+    await expect(page.locator('[data-testid="setting-key"]')).toHaveValue('sk-auto-save-key');
+    expect(errors).toEqual([]);
+  });
+
+  test('设置：填 Key 后直接点“检测连接”，Key 也会被保存', async ({ page }) => {
+    const errors = trackErrors(page);
+    await installMockApi(page);
+    await page.goto('/');
+    await page.locator('[data-testid="key-banner"]').click();
+    await page.locator('[data-testid="setting-key"]').fill('sk-test-then-save');
+    await page.locator('[data-testid="test-connection"]').click();
+    await expect(page.locator('[data-testid="connection-status"]')).toHaveAttribute('data-status', 'success');
+
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('photo-reader.settings.v1')));
+    expect(saved.apiKey).toBe('sk-test-then-save');
+    await page.reload();
+    await expect(page.locator('[data-testid="key-banner"]')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('检测连接：错误 Key 给出明确提示，不误报成功', async ({ page }) => {
     const errors = trackErrors(page);
     const mock = await installMockApi(page, { forceChatError: true });

@@ -105,9 +105,11 @@ npm run pack:update                 # 版本取自 package.json，例如 1.1.0
 
 | 位置 | 当前值 | 说明 |
 | --- | --- | --- |
-| `package.json` → `version` | 1.0.1 | Web 资源版本，注入为 `__APP_VERSION__`，也是热更新比较的基准 |
-| `android/app/build.gradle` → `versionName` | 1.0.1 | 展示给用户的 APK 版本 |
-| `android/app/build.gradle` → `versionCode` | 2 | 安卓安装升级依据，必须递增，不能热更新 |
+| `package.json` → `version` | 1.0.2 | Web 资源版本，注入为 `__APP_VERSION__`，也是热更新比较的基准 |
+| `android/app/build.gradle` → `versionName` | 1.0.2 | 展示给用户的 APK 版本 |
+| `android/app/build.gradle` → `versionCode` | 3 | 安卓安装升级依据，必须递增，不能热更新 |
+
+> 1.0.2 为排查真机白屏的版本：原生侧暂未注册 `@capgo/capacitor-updater`（`capacitor.config.json` 的 `includePlugins: []`），界面里的更新检查会提示当前环境不支持热更新；确认能正常打开后，恢复插件配置并重新 `cap:sync` 出包即可恢复热更新。
 
 发布流程建议：每次发版同时递增 `package.json.version`；出新 APK 时递增 `versionName` 与 `versionCode` 并保持 `versionName` 与 Web 版本一致或更高。
 

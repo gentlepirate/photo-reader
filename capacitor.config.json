@@ -2,6 +2,7 @@
   "appId": "com.photoreader.app",
   "appName": "拍读",
   "webDir": "dist",
+  "includePlugins": [],
   "server": {
     "androidScheme": "https"
   },

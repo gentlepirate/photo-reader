@@ -80,3 +80,13 @@
 
 - **决策**：当前只交付安卓 APK；`docs/extensibility.md` 写明移植约定。
 - **理由**：用户明确“先不考虑小程序，集中精力做好安卓 APP……以后要改成小程序和 iOS，考虑扩展性就好”。
+
+## D-14 真机白屏修复：降级脚本目标 + 启动诊断兜底 + 暂排热更新插件
+
+- **背景**：1.0.0 调试 APK 在真机安装后打开只显示白屏。
+- **决策**：
+  1. Vite `build.target` 由 `es2022` 降到 `es2017` 并关闭 `modulePreload`：旧版系统 WebView 解析 es2022 脚本会直接 SyntaxError、整页空白；新产物不再含 `?.`、`??`、`||=` 等需要 Chrome 85+ 的语法（只剩 `import.meta`，最低 Chrome 64+）。
+  2. `index.html` 加入 ES5 语法的启动诊断兜底：捕获 `error` / `unhandledrejection`，8 秒内 `#view` 没有渲染内容就显示诊断页（系统 WebView UA、错误明细、重新加载按钮），下一次不再只剩白屏。
+  3. `boot()` 先渲染首页再初始化更新服务；`UpdateService.init()` 先检查 `Capacitor.isPluginAvailable('CapacitorUpdater')`，插件不可用时直接降级。
+  4. 1.0.2 的 `capacitor.config.json` 设 `includePlugins: []`，`npx cap sync android` 不注册 Capgo 插件，排除热更新插件在启动阶段的干扰；确认能打开后再恢复并单独验证热更新。
+- **代价**：1.0.2 设置页的更新检查不可用（提示当前环境不支持热更新）；1.0.0 的调试密钥已丢失，新包签名不同，需先卸载旧版再安装。

@@ -99,9 +99,11 @@ export class UpdateService {
       currentVersion = '1.0.0',
       fetchImpl = (...args) => globalThis.fetch(...args),
       loadUpdater = defaultLoadUpdater,
+      isPluginAvailable = () => true,
       onEvent = () => {}
     } = options;
     this.isNative = Boolean(isNative);
+    this.isPluginAvailable = isPluginAvailable;
     this.getManifestUrl = getManifestUrl;
     this.currentVersion = currentVersion;
     this.fetchImpl = fetchImpl;
@@ -116,6 +118,12 @@ export class UpdateService {
     if (!this.isNative) {
       this.ready = true;
       return { status: 'web' };
+    }
+    // 原生端没有注册热更新插件（例如排查白屏时临时去掉）时直接标记不可用，避免调用后报错。
+    if (!this.isPluginAvailable()) {
+      this.updater = null;
+      this.ready = true;
+      return { status: 'unavailable' };
     }
     try {
       this.updater = await this.loadUpdater();

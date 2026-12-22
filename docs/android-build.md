@@ -5,6 +5,7 @@
 `android/` 由 `npx cap add android` 生成（Capacitor 8.7.1，`capacitor.config.json` 中 appId `com.photoreader.app`、appName `拍读`、webDir `dist`）。生成后只有少数地方需要维护：
 
 - `android/app/build.gradle`：`versionCode`、`versionName`；未来签名配置。
+- `capacitor.config.json`：`includePlugins` 为空数组时，`npx cap sync android` 不会把 `@capgo/capacitor-updater` 注册进原生工程（1.0.2 排查白屏时暂时如此，见 `decisions.md` D-14）。
 - `android/app/src/main/res/`：应用图标（`mipmap-*`）与启动页资源。
 - `android/app/src/main/AndroidManifest.xml`：当前只有 `INTERNET` 权限；拍照/选图走 WebView 的 `<input type="file">`，Capacitor 已处理，不需要额外声明相机权限。
 - `android/local.properties`：指向本机 SDK 路径（`sdk.dir=/workspace/.toolchain/android-sdk`），**不要提交进版本库**。
@@ -27,7 +28,7 @@ npm run cap:sync          # = npm run build && npx cap sync android
 | Java | 21（Temurin 21.0.13.1+2 LTS） |
 | Capacitor | 8.7.1（`@capacitor/cli` 9.x 要求 Node ≥ 24，当前 Node 22 因此锁 8.x） |
 | `@capgo/capacitor-updater` | ^8.54.7（需匹配 Capacitor 8） |
-| versionName / versionCode | 1.0.0 / 1（首次发布，待随版本递增） |
+| versionName / versionCode | 1.0.2 / 3（1.0.0 为首次发布；1.0.2 为白屏修复排查版） |
 
 ## 3. 本环境的工具链位置
 

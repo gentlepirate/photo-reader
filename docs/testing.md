@@ -99,6 +99,24 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/root/.cache/ms-playwright/chromium-1255/chrome-l
 
 **未做的校验**：未在真机或模拟器安装运行（环境无 KVM），因此签名校验通过只说明 APK 结构完整、可被 Android 接受，不代表已在设备上跑通界面。
 
+### 1.0.2 白屏修复排查版（2026-12-22）
+
+1.0.0 在真机安装后白屏，1.0.2 做了以下调整（详见 `decisions.md` D-14）：
+
+| 项 | 结果 |
+| --- | --- |
+| 产物 | `release/photo-reader-1.0.2-debug.apk`，4.76 MB（4,761,745 字节） |
+| SHA-256 | `5f129fda2aa22c4b66b49bab8da6980d986a01c480b7bae8e9acbdc4180ec59f` |
+| 包名 / 版本 | `com.photoreader.app`，versionCode 3，versionName 1.0.2 |
+| 签名 | debug 签名，证书 SHA-256 `79ccbb6c00792ef790e6e07d92475f13d7b62d3e3be401cfb890ade43515007e`（与 1.0.0 不同，1.0.0 的调试密钥已丢失；升级需先卸载旧版） |
+| 脚本语法 | Vite target 降为 `es2017`；产物扫描不含 `?.`、`??`、`||=`、`&&=`、`class 字段` 等，仅剩 `import.meta`（最低 Chrome/WebView 64+） |
+| 启动兜底 | `index.html` 内联 ES5 诊断脚本：Playwright 模拟 JS 分块 404 时 8.6 秒后显示“拍读没有正常启动”+ UA + 失败资源地址；正常加载时不出现 |
+| 内置资源 | APK 内 `index.html` 与 `dist/index.html` SHA-256 一致；JS 分块为 `index-BPUdQDFY.js` / `esm-KvFXM3xC.js` / `web-Crh8TFCy.js` |
+| 热更新插件 | `capacitor.plugins.json` 为 `[]`（本版临时不注册 Capgo 原生插件） |
+| 测试 | Vitest 137 通过；Playwright 13 通过 |
+
+**未做的校验**：仍未在真机安装运行——白屏根因（旧 WebView 语法不兼容 / 热更新插件启动干扰 / 其他原生问题）尚未被真机日志确认。
+
 ## 5. 尚未覆盖 / 已知缺口
 
 1. **真机 / 模拟器运行**：本沙箱无 `/dev/kvm`，Android 模拟器不可用；APK 的安装与真机行为（系统相机/相册选择、WebView 自动播放策略、IndexedDB 持久性、Capgo 热更新下载与回滚）尚未在设备上验证。建议拿到 APK 后按“安装 → 填 Key → 检测连接 → 拍一页 → 听朗读 → 看历史 → 配更新源检查更新”的顺序走一遍。
@@ -106,3 +124,4 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/root/.cache/ms-playwright/chromium-1255/chrome-l
 3. **提示词回归**：提示词变更目前靠真实接口人工走查，没有自动化的“识别准确率”基线。
 4. **性能与长文本上限**：2500 字的分片已验证；更大篇幅（如整章几千字）未压测，注意 TTS 逐片请求的总耗时与额度消耗。
 5. **历史容量**：数据上限 40 条；写满后的淘汰、以及 IndexedDB 配额不足提示有单元测试与界面提示，但未在真机低存储场景实测。
+6. **应用内诊断日志（下一版，用户 2026-12-22 提出）**：在真机运行时记录启动各阶段、`console.error` / `error` 事件与关键操作，持久化到本地，设置页与启动失败页提供「复制诊断日志」按钮，方便用户把日志粘贴回给开发者排查；当前 1.0.2 只有启动失败时的诊断页（显示 UA 与错误），没有可复制的完整日志。
