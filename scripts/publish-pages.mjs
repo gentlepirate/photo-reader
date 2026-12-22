@@ -135,12 +135,16 @@ function git(gitArgs, cwd, { allowFail = false } = {}) {
 fs.rmSync(stageDir, { recursive: true, force: true });
 let reused = false;
 if (token) {
-  const cloned = git(['clone', '--quiet', '--depth', '1', '--branch', branch, '--single-branch', remoteUrl, stageDir], ROOT, { allowFail: true });
-  reused = Boolean(cloned) && fs.existsSync(path.join(stageDir, '.git'));
-  if (!reused) {
-    fs.rmSync(stageDir, { recursive: true, force: true });
-    info('远端还没有 ' + branch + ' 分支，将新建');
+  // 网络抖动时 clone 可能失败；失败就重试，避免误判为“没有分支”而重建分支、清掉历史包与 downloads/
+  for (let attempt = 1; attempt <= 3 && !reused; attempt += 1) {
+    const cloned = git(['clone', '--quiet', '--depth', '1', '--branch', branch, '--single-branch', remoteUrl, stageDir], ROOT, { allowFail: true });
+    reused = Boolean(cloned) && fs.existsSync(path.join(stageDir, '.git'));
+    if (!reused) {
+      fs.rmSync(stageDir, { recursive: true, force: true });
+      if (attempt < 3) info('拉取 ' + branch + ' 失败，第 ' + attempt + ' 次重试…');
+    }
   }
+  if (!reused) info('远端还没有 ' + branch + ' 分支，将新建');
 }
 if (!fs.existsSync(stageDir)) {
   fs.mkdirSync(stageDir, { recursive: true });
@@ -149,10 +153,11 @@ if (!fs.existsSync(stageDir)) {
   git(['checkout', '--quiet', '-b', branch], stageDir);
 }
 
-// 清理旧网页版文件（保留 .git 与 updates/ 里的历史 zip）
+// 清理旧网页版文件（保留 .git、updates/ 里的历史 zip，以及 downloads/ 里的安卓包 ZIP）
 const updatesDir = path.join(stageDir, 'updates');
+const keepEntries = new Set(['.git', 'updates', 'downloads']);
 for (const entry of fs.readdirSync(stageDir)) {
-  if (entry === '.git' || entry === 'updates') continue;
+  if (keepEntries.has(entry)) continue;
   fs.rmSync(path.join(stageDir, entry), { recursive: true, force: true });
 }
 fs.mkdirSync(updatesDir, { recursive: true });

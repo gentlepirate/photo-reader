@@ -132,6 +132,8 @@ curl -sS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: applicatio
 
 已发布：<https://github.com/gentlepirate/photo-reader/releases/tag/apk-1.0.3>（`photo-reader-1.0.3-debug.apk`，4,765,033 字节，sha256 `971b1a7d…3c86`；签名 SHA-256 `79ccbb6c…007e` 与 1.0.2 相同，可直接覆盖安装；匿名下载已验证）。
 
+> **交付约定（2026-12-23，用户要求）**：用户反馈直接发 APK 无法下载，之后安卓安装包**一律先打成 ZIP 再交付**：`release/photo-reader-<版本>-apk.zip`（zip 根目录放 APK），同时上传 GitHub Release 与 GitHub Pages `downloads/` 直链，并在回复里给 ZIP 附件与链接。1.0.3 已补发：`release/photo-reader-1.0.3-apk.zip`（4,384,398 字节，sha256 `fe1750a6…1d67`），直链 <https://gentlepirate.github.io/photo-reader/downloads/photo-reader-1.0.3-apk.zip>。
+
 ## 5. 应用图标与启动图
 
 `scripts/make-icons.py` 同时生成两套资源（只需 Pillow）：
